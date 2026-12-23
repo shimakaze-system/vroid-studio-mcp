@@ -55,9 +55,18 @@ public static class Sections
     /// <summary>Accepted external labels, comma-separated, for actionable "unknown section" errors.</summary>
     public static string LabelsText() => string.Join(", ", Defs.Select(d => d.Id));
 
+    // Non-PresetSelector sections handled by dedicated Wave 2 tools (Accessories / Look).
+    private static readonly Def[] ExtraDefs =
+    {
+        new Def { Id = "Accessories", Title = "Accessories", Enum = "AccessoryEditor" },
+        new Def { Id = "Look", Title = "Look", Enum = "GeneralEditor" },
+    };
+
     public static string SectionLabel(string enumName)
     {
         foreach (var d in Defs)
+            if (string.Equals(enumName, d.Enum, StringComparison.OrdinalIgnoreCase)) return d.Id;
+        foreach (var d in ExtraDefs)
             if (string.Equals(enumName, d.Enum, StringComparison.OrdinalIgnoreCase)) return d.Id;
         return enumName;
     }
@@ -68,7 +77,9 @@ public static class Sections
         try
         {
             var resolved = Defs.FirstOrDefault(d => string.Equals(mode, d.Enum, StringComparison.OrdinalIgnoreCase))?.Enum
-                        ?? Defs.FirstOrDefault(d => string.Equals(mode, d.Id, StringComparison.OrdinalIgnoreCase))?.Enum;
+                        ?? Defs.FirstOrDefault(d => string.Equals(mode, d.Id, StringComparison.OrdinalIgnoreCase))?.Enum
+                        ?? ExtraDefs.FirstOrDefault(d => string.Equals(mode, d.Enum, StringComparison.OrdinalIgnoreCase))?.Enum
+                        ?? ExtraDefs.FirstOrDefault(d => string.Equals(mode, d.Id, StringComparison.OrdinalIgnoreCase))?.Enum;
             if (resolved == null) { PluginLog.LogError($"switch: unknown section '{mode}'"); return; }
             var modeType = FindType("VRoid.Studio.EditRootScreen.EditMode");
             var m = Enum.Parse(modeType, resolved);

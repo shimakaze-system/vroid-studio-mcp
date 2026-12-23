@@ -160,7 +160,7 @@ class Harness:
         status, doc = self.mcp_rpc("initialize", {"protocolVersion": "2025-06-18"})
         self.check("initialize.200", status == 200)
         self.check("initialize.server", doc and doc["result"]["serverInfo"]["name"] == "vroid-studio-mcp")
-        self.check("initialize.server-version", doc and doc["result"]["serverInfo"].get("version") == "1.2.0",
+        self.check("initialize.server-version", doc and doc["result"]["serverInfo"].get("version") == "1.3.0",
                    doc and doc["result"]["serverInfo"].get("version"))
         self.check("initialize.version", doc and doc["result"]["protocolVersion"] == "2025-06-18")
 
@@ -176,6 +176,11 @@ class Harness:
             "state", "sections", "open", "enter", "set_param", "set_params",
             "undo", "redo", "bones",
             "expressions", "enter_expression", "set_expression_param", "set_expression_params", "exit_expression",
+            "look", "set_look",
+            "accessories", "add_accessory", "enter_accessory", "set_accessory", "remove_accessory",
+            "enter_photo_booth", "photo_booth_state", "set_photo_booth", "photo_booth_capture", "exit_photo_booth",
+            "open_hair_design", "hair_groups", "enter_hair_group", "set_hair_group_params", "hair_group_action", "close_hair_design",
+            "textures", "texture_layers", "export_texture_layer", "edit_texture_layer",
             "screenshot", "capture_views", "export_vrm", "exit", "batch", "help", "status",
         ):
             self.check(f"tools-list.{need}", need in names)
@@ -758,6 +763,116 @@ class Harness:
             st = json.loads(self.tool_ok("state"))
             self.check("export.returned-to-editor", st.get("in_edit") is True, st)
 
+    def suite_look(self):
+        print("[look] GeneralEditor Look parameters")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        data = json.loads(self.tool_ok("look"))
+        params = data.get("parameters", [])
+        self.check("look.count-25", len(params) == 25, len(params))
+        er = next((p for p in params if p.get("path") == "Look/Bounce/ErrorReduction"), None)
+        self.check("look.error-reduction-present", er is not None, er)
+        if er is not None:
+            orig = er.get("value")
+            target = not bool(orig)
+            res = json.loads(self.tool_ok("set_look", {"values": {"Bounce/ErrorReduction": target}}))
+            self.check("look.set-bool", res.get("count") == 1, res)
+            self.tool_ok("set_look", {"values": {"Bounce/ErrorReduction": bool(orig)}})
+        err, text = self.tool_text("set_look", {"values": {"Look/Unknown/Param": 0.5}})
+        self.check("look.reject-unknown", err, text[:90])
+
+    def suite_accessories(self):
+        print("[accessories] AccessoryEditor lifecycle")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        data = json.loads(self.tool_ok("accessories"))
+        templates = data.get("templates", [])
+        self.check("accessories.templates", isinstance(templates, list) and len(data.get("bones", [])) > 0,
+                   f"{len(templates)} templates, {len(data.get('bones', []))} bones")
+        if not templates:
+            return
+        before = len(data.get("instances", []))
+        added = json.loads(self.tool_ok("add_accessory", {"template": "0"}, timeout=max(self.timeout, 45)))
+        idx = str(added.get("index", before))
+        self.check("accessories.add", "index" in added, added)
+        entered = json.loads(self.tool_ok("enter_accessory", {"accessory": idx, "view": "keep"}))
+        self.check("accessories.enter", entered.get("index") == added.get("index"), entered.get("name"))
+        updated = json.loads(self.tool_ok("set_accessory", {"accessory": idx, "visible": False, "scale": 1.1}))
+        self.check("accessories.set", updated.get("visible") is False, updated.get("visible"))
+        removed = json.loads(self.tool_ok("remove_accessory", {"accessory": idx}))
+        self.check("accessories.remove", removed.get("removed") is True, removed)
+
+    def suite_photobooth(self):
+        print("[photobooth] Photo Booth screen, state, capture, exit")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        entered = json.loads(self.tool_ok("enter_photo_booth", timeout=max(self.timeout, 60)))
+        self.check("photobooth.enter", entered.get("active") is True, entered.get("active"))
+        st = json.loads(self.tool_ok("state"))
+        self.check("photobooth.state-screen", st.get("screen") == "photo_booth", st.get("screen"))
+        pb_st = json.loads(self.tool_ok("photo_booth_state"))
+        self.check("photobooth.state", pb_st.get("active") is True)
+        self.tool_ok("set_photo_booth", {"light_intensity": 1.0, "background_color": "#223344"})
+        status, doc = self.mcp_rpc("tools/call", {"name": "photo_booth_capture", "arguments": {"mode": "inline", "format": "png"}})
+        imgs = [b for b in (doc["result"].get("content", []) if doc and "result" in doc else []) if b.get("type") == "image"]
+        self.check("photobooth.capture", status == 200 and len(imgs) == 1, len(imgs))
+        ex = json.loads(self.tool_ok("exit_photo_booth"))
+        self.check("photobooth.exit", ex.get("exited") is True and ex.get("in_edit") is True, ex)
+
+    def suite_hair_design(self):
+        print("[hair_design] Hair Design Editor lifecycle")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        opened = json.loads(self.tool_ok("open_hair_design", {"category": "Front Hair"}, timeout=max(self.timeout, 45)))
+        self.check("hair_design.open", opened.get("active") is True, opened.get("category"))
+        st = json.loads(self.tool_ok("state"))
+        self.check("hair_design.state-screen", st.get("screen") == "hair_design", st.get("screen"))
+        groups = json.loads(self.tool_ok("hair_groups")).get("groups", [])
+        self.check("hair_design.groups", isinstance(groups, list), len(groups))
+        if groups:
+            entered = json.loads(self.tool_ok("enter_hair_group", {"group": "0"}))
+            self.check("hair_design.enter-group", "parameters" in entered, len(entered.get("parameters", [])))
+        err, text = self.tool_text("hair_group_action", {"action": "nope"})
+        self.check("hair_design.reject-bad-action", err, text[:90])
+        closed = json.loads(self.tool_ok("close_hair_design", {"mode": "discard"}, timeout=max(self.timeout, 45)))
+        self.check("hair_design.close", closed.get("closed") is True, closed)
+
+    def suite_textures(self):
+        print("[textures] Direct VRoidCore texture layer editing")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        texs = json.loads(self.tool_ok("textures"))
+        items = texs.get("textures", [])
+        self.check("textures.list", isinstance(items, list) and len(items) > 0, len(items))
+        if not items:
+            return
+        tid = items[0]["texture_id"]
+        layers = json.loads(self.tool_ok("texture_layers", {"texture": tid})).get("layers", [])
+        self.check("textures.layers", isinstance(layers, list) and len(layers) > 0, len(layers))
+        if layers:
+            status, doc = self.mcp_rpc("tools/call", {"name": "export_texture_layer", "arguments": {
+                "texture": tid, "layer": "0", "mode": "inline",
+            }})
+            imgs = [b for b in (doc["result"].get("content", []) if doc and "result" in doc else []) if b.get("type") == "image"]
+            self.check("textures.export-inline", status == 200 and len(imgs) == 1, len(imgs))
+        err, text = self.tool_text("edit_texture_layer", {"texture": tid, "action": "set_props", "layer": "0", "blend_mode": "NoSuchBlend"})
+        self.check("textures.reject-bad-blend", err, text[:90])
+
     SUITES = {
         "protocol": "suite_protocol",
         "tcp": "suite_tcp",
@@ -772,6 +887,11 @@ class Harness:
         "batch_params": "suite_batch_params",
         "views": "suite_views",
         "export": "suite_export",
+        "look": "suite_look",
+        "accessories": "suite_accessories",
+        "photobooth": "suite_photobooth",
+        "hair_design": "suite_hair_design",
+        "textures": "suite_textures",
     }
     MODEL_FREE_SUITES = {"protocol", "tcp"}
 

@@ -496,3 +496,110 @@ Implemented in `Editor/VrmExport.cs` and `Commands/Handlers/ExportHandlers.cs` (
   `true` for user-duplicated/custom materials (template default materials are non-deletable).
 - Checked on `set_param`/`set_params` when modifying `Hair|Main` or `Hair|Emission` to emit a warning
   without blocking the write.
+
+## 19. Look (`GeneralEditor`)
+
+Implemented in `Editor/LookSpec.cs`, `Editor/Look.cs`, and `Commands/Handlers/LookHandlers.cs`.
+`EditRootScreen.ViewModel.GeneralEditor` exposes 25 parameters across five sub-editors:
+
+| Group | Sub-editor property | ParameterSet | Properties |
+|---|---|---|---|
+| `RimLight` (6) | `RimLightEditor` | `HairParameterSet`, `FaceParameterSet`, `BodyParameterSet` | `Strength`, `Compression` |
+| `Shading` (7) | `ShadingParameterEditor` | `FaceParameterSet`, `HairParameterSet`, `BodyParameterSet` | `NormalSmoothing` (Face only), `ShadingShift`, `ShadingToony` |
+| `Outline` (4) | `OutlineParameterEditor` | `HairParameterSet`, `FaceParameterSet`, `BodyParameterSet`, `AccessoryParameterSet` | `OutlineWidth` |
+| `EyeMovement` (4) | `EyeExcursionEditor` | — | `HorizontalInner`, `HorizontalOuter`, `VerticalUpper`, `VerticalLower` |
+| `Bounce` (4) | `SpringBonePropertyEditor` | `ClothingParameterSet`, `AccessoryParameterSet`, `BodyParameterSet` | `Amplitude`, plus `ErrorReduction` (`bool` on `SpringBonePropertyEditor`) |
+
+Paths are `Look/<Group>/<Target>/<Property>` (or `Look/<Group>/<Property>` for `EyeMovement` and
+`Bounce/ErrorReduction`); group-relative short paths are also accepted.
+
+## 20. Accessories (`AccessoryEditor`)
+
+Implemented in `Editor/AccessoryOptions.cs`, `Editor/Accessories.cs`, and
+`Commands/Handlers/AccessoryHandlers.cs`. `EditRootScreen.ViewModel.AccessoryEditor` exposes:
+
+- Templates: `Templates` (`TransferableGroupTemplateItemViewModel.transferableGroupTemplate`),
+  `SelectedTemplate`, `AddSelectedTemplate()`.
+- Instances: `Instances` (`InstanceItemViewModel`), `SelectedIndex`, `RemoveSelectedInstance()`,
+  `UpdateInstances()`.
+- Bones: `Bones` (`BoneViewModel.{humanBodyBone, TranslatedDisplayName}`).
+- Shape/color parameters: `ShapeParameterCategories`
+  (`ShapeParameterCategoryViewModel.{TransferableGroupType, TransferableType, Parameters}`) and per-instance
+  `Parameters`, `CategoryColorSelection`, `transferableInfo`.
+- Instance controls: `SelectedBoneIndex`, `UpdateParentBone()`, `SetVisibility(bool)`,
+  `SetEditability(bool)`, `PartOriginGlobalPosition`, `PartOriginLocalRotation`,
+  `PartOriginLocalScale`, `OnTranslationUpdate(TranslationUpdatedEventArgs)`,
+  `OnRotationUpdate(RotationUpdatedEventArgs)`, `OnScaleUpdate(ScaleUpdatedEventArgs)`,
+  `OnGizmoUpdateEnded(UpdateEndedEventArgs)`, `UpdatePartOriginGizmo()`.
+
+## 21. Photo Booth (`PhotoBoothScreen` + `PhotoBoothViewModel`)
+
+Implemented in `Editor/PhotoBoothOptions.cs`, `Editor/PhotoBooth.cs`, and
+`Commands/Handlers/PhotoBoothHandlers.cs`.
+
+- Screen lifecycle: `VRoid.Studio.PhotoBoothScreen.ViewModel` (`OnScreenActivate` /
+  `OnScreenDeactivate`, `ObsoleteLegacyPhotoBoothViewModel`, `PopScreen()`).
+- `VRoidStudio.GUI.AvatarEditor.PhotoBooth.PoseMode`: `FemaleAnimation=0`, `MaleAnimation=1`,
+  `ManualPose=2`.
+- `PhotoBoothViewModel` members: `LightIntencity` (sic), `LightDegreeAltitude`,
+  `LightDegreeAzimuth`, `LightColor`, `CurrentColor`, `ColorAlpha`, `IsAutoBlink`,
+  `IsLookAtCameraOn`, `IsGazeOffsetSyncOn`, `LeftEyeGazeOffset`, `RightEyeGazeOffset`,
+  `BlendShapeCategories` (`ObservableFacialBlendShapeSetter.{Key, TranslatedName, Value}`),
+  `PosesViewModel`, `AnimationsViewModel`, `HandPosesViewModel`, `WindViewModel`,
+  `PostEffectSettings.{bloomParam, colorGradingParam, antiAliasingParam}`,
+  `OnPoseModeIndexChanged(PoseMode)`, `LightControllerPropertyChanged()`,
+  `UpdateBackGroundColor()`, `BackgroundColorChanged()`, `GeneratePoseFile()`,
+  `ApplyPoseFile(PoseFile)`, `CaptureImage()`.
+- Static helpers: `VRoid.UI.ScreenColor.FromRgb(r, g, b)` and
+  `VRoidStudio.PhotoBooth.PoseFile.LoadPoseFile(path)`.
+
+## 22. Hair Design Editor (`HairDesignEditorScreen` + dialog guards)
+
+Implemented in `Editor/HairDesignOptions.cs`, `Editor/HairDesign.cs`, and
+`Commands/Handlers/HairDesignHandlers.cs`.
+
+- Screen lifecycle: `VRoid.Studio.HairDesignEditorScreen.ViewModel` (`OnScreenActivate` /
+  `OnScreenDeactivate`, `IsActive`, `DesignEditor`, `Exit(bool popScreen, Action onExit)`).
+- Entry: `EditRootScreen.ViewModel.MoveToHairDesignEditor(MultiCustomItemSavingModelNonBaseHair, transferableGroupType)`
+  after checking `HairEditor.IsCustomizableNonBaseHair`.
+- Action handler: `DesignEditor.actionHandler` (clone/delete/smooth/flip/convert/toggle visibility/
+  delete unused materials). Renaming uses
+  `VRoidCore.Editing.History.Command.SetHairGroupNameCommand(IHairGroupPath, string)`.
+- Enums: `VRoid.Studio.HairEditor.DesignEditor.Tool` (`Hand=0`, `Brush=1`, `Retouch=2`,
+  `ControlPoint=3`); `CrossSection` (`Diamond=0`, `Triangle=1`, `UnfilledTriangle=2`, `Flat=3`,
+  `Triangle2=4`, `UnfilledTriangle2=5`, `UnfilledTriangleCompatibleWithTriangle=6`).
+- Static dialog interception prefixes installed in `Plugin.cs`:
+  - `ConfirmCustomItemSavingDialogUtil.CheckStashedButNotWornExistsAndConfirm` (`Task<bool>`)
+  - `ConfirmCustomItemSavingDialogUtil.CheckStashedAndSpecifiedWornTemporaryAsNewItems` (`Task<bool>`)
+  - `VRoid.Studio.EditRootScreen.SaveAsCustomItemDialog.ViewModel.SaveAsCustomItemDialogViewModel.ConfirmSaveCustomItem`
+    (`CustomItemSaveType`: `NewItem=0`, `Overwrite=1`, `NoSave=2`)
+  - `NewlySavedCustomItemDialogUtil.NotifyNewlySaved` (`Task`)
+- **Constraint:** never Harmony-patch `DesignEditor.ViewModel.set_SelectedItem` (causes NRE on
+  deselect; see [`quirks.md`](quirks.md)). `Arch of Hair Length = 0.5` degenerates hair geometry
+  (warned on write).
+
+## 23. Direct `VRoidCore` texture layer editing
+
+Implemented in `Editor/TextureOptions.cs`, `Editor/Textures.cs`, and
+`Commands/Handlers/TextureHandlers.cs` (dialog-free; bypasses Texture Editor UI).
+
+- Queries: `ActiveModel.GetActiveLeafTransferables()`,
+  `GetEditableImagePathsForTransferableQuery`, `GetEditableImageRasterLayersQuery`,
+  `GetEditableImageLayerTreeParameterSetQuery`, `GetEditableImageRasterLayerParameterSetQuery`,
+  `GetRasterLayerContentQuery` (`size` `BitmapSize{x,y}`, `rgbaBytes`).
+- Commands (dispatched via `Interop.ExecuteSyncCommand` with IL2CPP interface coercion):
+  - `LoadImageAsNewRasterLayerCommand(EditableImagePath, BitmapSize, Il2CppStructArray<Color>)`
+  - `LoadImageToEditableImageRasterLayerCommand`
+  - `DuplicateEditableImageRasterLayerCommand(path, copyPostfix)`
+  - `DeleteEditableImageRasterLayerCommand(path)`
+  - `MergeLayerCommand(selected, below)`
+  - `SetEditableImageRasterLayerOrderCommand(EditableImagePath, IEnumerable<EditableImageRasterLayerPath>)`
+- Static factories:
+  - `VRoid.Studio.TextureEditor.ActionHandler.{CreateModifyVisibilityCommand, CreateModifyAlphaLockedCommand, CreateModifyNameCommand}`
+  - `VRoid.Studio.TextureEditor.Layer.ViewModel.RasterLayerViewModel.{CreateModifyOpacityCommand, CreateModifyCompositionModeCommand}`
+- `VRoidCore.Protobuf.Specifics.CompositionMode` (27 values, `0..26`): `Normal`, `Dither`, `Darken`,
+  `Multiply`, `ColorBurn`, `LinearBurn`, `DarkerColor`, `Lighten`, `Screen`, `ColorDodge`,
+  `LinearDodge`, `LighterColor`, `Overlay`, `SoftLight`, `HardLight`, `VividLight`, `LinearLight`,
+  `PinLight`, `HardMix`, `Difference`, `Exclusion`, `Subtract`, `Divide`, `Hue`, `Saturation`,
+  `Color`, `Luminocity` (API also accepts alias `Luminosity`).
+

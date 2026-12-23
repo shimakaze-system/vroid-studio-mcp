@@ -24,7 +24,7 @@ namespace VroidStudioMcp;
 [BepInPlugin("com.kokokoshka.vroidstudiomcp", "VRoid Studio MCP", Version)]
 public class Plugin : BasePlugin
 {
-    public const string Version = "1.2.0";
+    public const string Version = "1.3.0";
     internal static Harmony Harmony;
     private static bool _tickSeen;
     private static int _lastTickFrame = -1;
@@ -54,7 +54,7 @@ public class Plugin : BasePlugin
                 PatchByTypeName(type, method, prefix, prefix: true);
         }
 
-        // Track VRMExportScreen.ViewModel activation so export_vrm can cleanly pop back to the editor.
+        // Track VRMExportScreen, PhotoBoothScreen, and HairDesignEditorScreen lifecycles.
         PatchByTypeName(
             "VRoid.Studio.VRMExportScreen.ViewModel",
             "OnScreenActivate",
@@ -63,6 +63,44 @@ public class Plugin : BasePlugin
             "VRoid.Studio.VRMExportScreen.ViewModel",
             "OnScreenDeactivate",
             new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnVrmExportDeactivate), BindingFlags.Public | BindingFlags.Static)));
+        PatchByTypeName(
+            "VRoid.Studio.PhotoBoothScreen.ViewModel",
+            "OnScreenActivate",
+            new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnPhotoBoothActivate), BindingFlags.Public | BindingFlags.Static)));
+        PatchByTypeName(
+            "VRoid.Studio.PhotoBoothScreen.ViewModel",
+            "OnScreenDeactivate",
+            new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnPhotoBoothDeactivate), BindingFlags.Public | BindingFlags.Static)));
+        PatchByTypeName(
+            "VRoid.Studio.HairDesignEditorScreen.ViewModel",
+            "OnScreenActivate",
+            new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnHairDesignActivate), BindingFlags.Public | BindingFlags.Static)));
+        PatchByTypeName(
+            "VRoid.Studio.HairDesignEditorScreen.ViewModel",
+            "OnScreenDeactivate",
+            new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnHairDesignDeactivate), BindingFlags.Public | BindingFlags.Static)));
+
+        // Hair Design dialog guards (never patch DesignEditor.ViewModel.set_SelectedItem — see docs/quirks.md).
+        PatchByTypeName(
+            "VRoid.Studio.EditRootScreen.ConfirmCustomItemSavingDialog.ConfirmCustomItemSavingDialogUtil",
+            "CheckStashedButNotWornExistsAndConfirm",
+            new HarmonyMethod(typeof(HairDesign).GetMethod(nameof(HairDesign.OnCheckStashedConfirm), BindingFlags.Public | BindingFlags.Static)),
+            prefix: true);
+        PatchByTypeName(
+            "VRoid.Studio.EditRootScreen.ConfirmCustomItemSavingDialog.ConfirmCustomItemSavingDialogUtil",
+            "CheckStashedAndSpecifiedWornTemporaryAsNewItems",
+            new HarmonyMethod(typeof(HairDesign).GetMethod(nameof(HairDesign.OnCheckStashedWornConfirm), BindingFlags.Public | BindingFlags.Static)),
+            prefix: true);
+        PatchByTypeName(
+            "VRoid.Studio.EditRootScreen.SaveAsCustomItemDialog.ViewModel.SaveAsCustomItemDialogViewModel",
+            "ConfirmSaveCustomItem",
+            new HarmonyMethod(typeof(HairDesign).GetMethod(nameof(HairDesign.OnConfirmSaveCustomItem), BindingFlags.Public | BindingFlags.Static)),
+            prefix: true);
+        PatchByTypeName(
+            "VRoid.Studio.EditRootScreen.NewlySavedCustomItemDialog.NewlySavedCustomItemDialogUtil",
+            "NotifyNewlySaved",
+            new HarmonyMethod(typeof(HairDesign).GetMethod(nameof(HairDesign.OnNotifyNewlySaved), BindingFlags.Public | BindingFlags.Static)),
+            prefix: true);
 
         // refresh markers: UpdateValue() callers are engine refreshes, not user edits
         var refBegin = new HarmonyMethod(typeof(Hooks).GetMethod(nameof(OnRefreshBegin), BindingFlags.Public | BindingFlags.Static));

@@ -63,7 +63,7 @@ public sealed class McpProtocol
         _devToolsEnabled = devToolsEnabled ?? (() => false);
         _maxBatchOps = maxBatchOps ?? (() => 200);
         _getInFlight = getInFlight ?? (() => new Dictionary<string, object>());
-        _serverVersion = serverVersion ?? "1.2.0";
+        _serverVersion = serverVersion ?? "1.3.0";
         _hostIsUnix = hostIsUnix;
         _pathHint = McpSchemas.BuildPathHint(hostIsUnix);
         _tools = McpSchemas.BuildTools(hostIsUnix);
@@ -174,6 +174,8 @@ public sealed class McpProtocol
 
         if (name == "screenshot") return SingleImageContent(result.Image, ArgAt(list, 0) ?? "inline", "screenshot");
         if (name == "ui_screenshot") return UiScreenshotContent(result, ArgAt(list, 0) ?? "inline");
+        if (name == "photo_booth_capture") return PhotoBoothCaptureContent(result, ArgAt(list, 0) ?? "inline");
+        if (name == "export_texture_layer") return LayerExportContent(result, ArgAt(list, 2) ?? "inline");
         if (name == "preset_preview_list" || name == "preset_preview_range")
             return MultiImageContent(result, ArgAt(list, name == "preset_preview_list" ? 3 : 4) ?? "inline");
         if (name == "capture_views")
@@ -341,6 +343,14 @@ public sealed class McpProtocol
             case "set_param": return BuildSetParam(tool, args, out method, out list, out error);
             case "set_params": return BuildSetParams(args, out method, out list, out error);
             case "set_expression_params": return BuildSetExpressionParams(args, out method, out list, out error);
+            case "set_look": return BuildSetLook(args, out method, out list, out error);
+            case "set_accessory": return BuildSetAccessory(args, out method, out list, out error);
+            case "set_photo_booth": return BuildSetPhotoBooth(args, out method, out list, out error);
+            case "photo_booth_capture": return BuildPhotoBoothCapture(args, out method, out list, out error);
+            case "set_hair_group_params": return BuildSetHairGroupParams(args, out method, out list, out error);
+            case "hair_group_action": return BuildHairGroupAction(args, out method, out list, out error);
+            case "export_texture_layer": return BuildExportTextureLayer(args, out method, out list, out error);
+            case "edit_texture_layer": return BuildEditTextureLayer(args, out method, out list, out error);
             case "capture_views": return BuildCaptureViews(args, out method, out list, out error);
             case "export_vrm": return BuildExportVrm(args, out method, out list, out error);
             default:
@@ -462,6 +472,121 @@ public sealed class McpProtocol
         return true;
     }
 
+    private static bool BuildSetLook(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "set_look"; list = null; error = null;
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("values", out var vals) || vals.ValueKind != JsonValueKind.Object)
+        { error = "set_look: 'values' must be a JSON object of {path: value}"; return false; }
+        list = new List<string> { vals.GetRawText() };
+        return true;
+    }
+
+    private static bool BuildSetAccessory(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "set_accessory"; list = null; error = null;
+        var accessory = Val(args, "accessory");
+        if (string.IsNullOrEmpty(accessory))
+        { error = "set_accessory: 'accessory' is required"; return false; }
+        var optsJson = args.ValueKind == JsonValueKind.Object ? ObjectWithoutKeys(args, "accessory") : "{}";
+        list = new List<string> { accessory, optsJson };
+        return true;
+    }
+
+    private static bool BuildSetPhotoBooth(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "set_photo_booth"; error = null;
+        var optsJson = args.ValueKind == JsonValueKind.Object ? args.GetRawText() : "{}";
+        list = new List<string> { optsJson };
+        return true;
+    }
+
+    private static bool BuildPhotoBoothCapture(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "photo_booth_capture"; error = null;
+        list = new List<string>
+        {
+            Val(args, "mode") ?? "inline",
+            Val(args, "format"),
+            Val(args, "quality"),
+            Val(args, "max_dim"),
+            Val(args, "path"),
+        };
+        return true;
+    }
+
+    private static bool BuildSetHairGroupParams(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "set_hair_group_params"; list = null; error = null;
+        var group = Val(args, "group");
+        if (string.IsNullOrEmpty(group))
+        { error = "set_hair_group_params: 'group' is required"; return false; }
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("values", out var vals) || vals.ValueKind != JsonValueKind.Object)
+        { error = "set_hair_group_params: 'values' must be a JSON object of {param: value}"; return false; }
+        list = new List<string> { group, vals.GetRawText() };
+        return true;
+    }
+
+    private static bool BuildHairGroupAction(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "hair_group_action"; list = null; error = null;
+        var action = Val(args, "action");
+        if (string.IsNullOrEmpty(action))
+        { error = "hair_group_action: 'action' is required"; return false; }
+        var optsJson = args.ValueKind == JsonValueKind.Object ? ObjectWithoutKeys(args, "action") : "{}";
+        list = new List<string> { action, optsJson };
+        return true;
+    }
+
+    private static bool BuildExportTextureLayer(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "export_texture_layer"; list = null; error = null;
+        var texture = Val(args, "texture");
+        var layer = Val(args, "layer");
+        if (string.IsNullOrEmpty(texture) || string.IsNullOrEmpty(layer))
+        { error = "export_texture_layer: 'texture' and 'layer' are required"; return false; }
+        list = new List<string>
+        {
+            texture,
+            layer,
+            Val(args, "mode") ?? "inline",
+            Val(args, "path"),
+            Val(args, "max_dim"),
+            Val(args, "overwrite"),
+        };
+        return true;
+    }
+
+    private static bool BuildEditTextureLayer(JsonElement args, out string method, out List<string> list, out string error)
+    {
+        method = "edit_texture_layer"; list = null; error = null;
+        var texture = Val(args, "texture");
+        var action = Val(args, "action");
+        if (string.IsNullOrEmpty(texture) || string.IsNullOrEmpty(action))
+        { error = "edit_texture_layer: 'texture' and 'action' are required"; return false; }
+        var optsJson = args.ValueKind == JsonValueKind.Object ? ObjectWithoutKeys(args, "texture", "action") : "{}";
+        list = new List<string> { texture, action, optsJson };
+        return true;
+    }
+
+    private static string ObjectWithoutKeys(JsonElement obj, params string[] exclude)
+    {
+        using var ms = new System.IO.MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            foreach (var prop in obj.EnumerateObject())
+            {
+                bool skip = false;
+                for (int i = 0; i < exclude.Length; i++)
+                    if (string.Equals(prop.Name, exclude[i], StringComparison.Ordinal)) { skip = true; break; }
+                if (skip) continue;
+                prop.WriteTo(w);
+            }
+            w.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
+
     private static bool BuildCaptureViews(JsonElement args, out string method, out List<string> list, out string error)
     {
         method = "capture_views"; list = null; error = null;
@@ -561,6 +686,25 @@ public sealed class McpProtocol
         return new Dictionary<string, object> { ["content"] = content, ["isError"] = false };
     }
 
+    private static object PhotoBoothCaptureContent(McpDispatchResult result, string mode) =>
+        MetadataImageContent(result, mode, "image/png");
+
+    private static object LayerExportContent(McpDispatchResult result, string mode) =>
+        MetadataImageContent(result, mode, "image/png");
+
+    private static object MetadataImageContent(McpDispatchResult result, string mode, string defaultMime)
+    {
+        var content = new List<object>
+        {
+            new Dictionary<string, object> { ["type"] = "text", ["text"] = MiniJson.Serialize(result.Result, false) },
+        };
+        bool wantImage = mode == "inline" || mode == "both";
+        var img = result.Image;
+        if (wantImage && img?.Bytes != null && img.Bytes.Length > 0)
+            content.Add(new Dictionary<string, object> { ["type"] = "image", ["data"] = Convert.ToBase64String(img.Bytes), ["mimeType"] = img.MimeType ?? defaultMime });
+        return new Dictionary<string, object> { ["content"] = content, ["isError"] = false };
+    }
+
     private static object MultiImageContent(McpDispatchResult result, string mode)
     {
         var content = new List<object>
@@ -587,8 +731,16 @@ public sealed class McpProtocol
         {
             case "screenshot":
             case "ui_screenshot":
+            case "photo_booth_capture":
             {
                 var mode = args.Count > 0 && !string.IsNullOrEmpty(args[0]) ? args[0] : "inline";
+                if (mode == "file") return;
+                AddBatchImage(images, ref bytes, ref dropped, opIndex, method, result.Image);
+                break;
+            }
+            case "export_texture_layer":
+            {
+                var mode = args.Count > 2 && !string.IsNullOrEmpty(args[2]) ? args[2] : "inline";
                 if (mode == "file") return;
                 AddBatchImage(images, ref bytes, ref dropped, opIndex, method, result.Image);
                 break;

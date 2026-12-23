@@ -51,12 +51,14 @@ attackers.
 
 ## Session state
 
-`state` → `{ready, updating, selectors, in_edit, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}`.
+`state` → `{ready, updating, selectors, in_edit, screen, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}`.
 
 - `in_edit` — a model is being edited (true after `open` or activation of the edit root; false on the
   model-select screen and before the first open). Tracked by the `EditRootScreen.OnScreenActivate` /
   `BackToModelSelect` hooks with a plugin-owned `_inEdit` flag, because `IsEditModelActive` is not
   reset when returning to the menu.
+- `screen` — active top-level screen: `"model_select"`, `"vrm_export"`, `"photo_booth"`,
+  `"hair_design"`, or `"editor"`.
 - `ready = modelReady && in_edit`; `updating` — a rebuild is in progress (`IsUpdatingModel
   true→false`); `section` — the current section, or `null` outside the editor; `category` — active
   category tab name (or `"Expression Editor"` when expression mode is active).
@@ -73,8 +75,9 @@ attackers.
   `sections`/`categories` (`face`, `irises` → `unknown section`, `no tab`). The errors are
   actionable: `unknown section` lists the valid labels, `no tab` lists the tabs of the section.
   Parameter `label`/`key`/`path` matching is case-insensitive.
-- `Accessories` is not exposed yet (no preset selector; not critical).
-- `Look` (light/shadow) is not exposed (subjective, few parameters).
+- `Accessories` and `Look` are exposed through dedicated tools (`accessories` / `add_accessory` /
+  `enter_accessory` / `set_accessory` / `remove_accessory` and `look` / `set_look`) rather than
+  `sections()` / `categories()`, because they do not use the `PresetSelector` tree.
 - `sections` → `[{id, title}]`; available offline.
 
 ## Categories
@@ -246,8 +249,8 @@ model.
   (range only) returns base64 PNG inline for the VLM harness. Caveats: some Face overlays
   (lips/lashes/cheeks) render on a generic head rather than the current model;
   clothing/hairstyle/eyes reflect the real preset. All previews carry the editor's fixed
-  light/self-shadowing (e.g. a pink shadow on the neck), which is not a parameter and cannot be
-  removed (the Look section is outside the API).
+  light/self-shadowing (e.g. a pink shadow on the neck); adjust global lighting/shading via `look` /
+  `set_look` below.
 - `screenshot(mode?, format?, quality?, max_dim?)` — preview-only capture without UI. Defaults to
   `mode="inline"` (MCP) / `"file"` (TCP), `format="png"`. Optional `format="jpeg"`, `quality`
   (`1..100`, default `85`), and `max_dim` (`0` = no resize, or `64..4096`) enable smaller, faster VLM
@@ -266,16 +269,77 @@ model.
   `stop_on_error` (default `false`) stops after the first failed op and emits a `[stopped]` marker.
   `method` is any tool name, including `help`; array-valued arguments (e.g. `preset_preview_list`
   `indexes`) stay JSON arrays. For image-returning operations (`screenshot`, `ui_screenshot`,
-  `capture_views`, `preset_preview_*` with `inline`/`both`) it appends inline image blocks, each
-  preceded by an `[op N] <method>` text marker, capped at 12 images / 8 MB per batch; excess images
-  emit a `[truncated]` text notice. The raw protocol returns text only. Batch size is bounded by
-  `max_batch_ops` (`servers.json`, default 200, 0 = unlimited); exceeding it is an error before the
-  batch starts. Raw-protocol operation arguments also accept `args`/`params`.
+  `photo_booth_capture`, `export_texture_layer`, `capture_views`, `preset_preview_*` with
+  `inline`/`both`) it appends inline image blocks, each preceded by an `[op N] <method>` text
+  marker, capped at 12 images / 8 MB per batch; excess images emit a `[truncated]` text notice. The
+  raw protocol returns text only. Batch size is bounded by `max_batch_ops` (`servers.json`, default
+  200, 0 = unlimited); exceeding it is an error before the batch starts. Raw-protocol operation
+  arguments also accept `args`/`params`.
 - **`status`** (MCP) — a liveness/queue probe answered **outside the main-thread queue** (like the
   JSON-RPC `ping`), so it works during a mutation or batch. Returns `{inflight?, inflight_seconds?,
   queued, batch?}`: the current command (if running > 3 s), the queue length, and the batch position
   `{index,total,method}`. Useful to recognize that a timed-out batch is still applying and avoid
   repeating it. No model required.
+
+## Look (`GeneralEditor`)
+
+- `look()` — read all 25 Look parameters across `RimLight` (6), `Shading` (7), `Outline` (4),
+  `EyeMovement` (4), and `Bounce`/SpringBone (4, including boolean `ErrorReduction`).
+- `set_look(values)` — validate all keys/values up front (zero partial writes) and apply in one
+  settle pass. Accepts full `Look/...` paths or group-relative short paths (e.g.
+  `Shading/Face/ShadingShift`, `Bounce/ErrorReduction`).
+
+## Accessories (`AccessoryEditor`)
+
+- `accessories()` — list templates, active accessory instances, and available attachment bones.
+- `add_accessory(template)` — add a new instance from a template name or 0-based index.
+- `enter_accessory(accessory, view?)` — select an instance, frame the camera, and return transform,
+  bone, visibility, editability, and parameters.
+- `set_accessory(accessory, bone?, position?, rotation?, scale?, visible?, editable?, values?)` —
+  validate bone and all parameters up front; `scale` accepts a positive uniform number or `[x,y,z]`.
+- `remove_accessory(accessory)` — remove an accessory instance and wait until removed.
+
+## Photo Booth
+
+- `enter_photo_booth()` — open Photo Booth and return current state plus pose, animation, hand pose,
+  and expression catalogs.
+- `photo_booth_state()` — read Photo Booth state (`{active:false}` outside Photo Booth).
+- `set_photo_booth(...)` — set `pose_mode`, `pose`, `animation`, `animation_playing`,
+  `left_hand`/`right_hand` + weights (`0..1`), `pose_file`/`save_pose_file`/`overwrite`,
+  `expressions`, `auto_blink`, `look_at_camera`, `gaze_sync`, `left_gaze`/`right_gaze`,
+  `light_intensity`/`light_altitude`/`light_azimuth`/`light_color`,
+  `background_color`/`background_alpha`, `wind`, nested `bloom`/`color_grading`/`antialiasing`,
+  and `reset_pose`/`reset_lighting`/`reset_wind`.
+- `photo_booth_capture(mode?, format?, quality?, max_dim?, path?)` — capture via
+  `PhotoBoothViewModel.CaptureImage` (returns metadata text plus optional inline image).
+- `exit_photo_booth()` — return to the model editor.
+
+## Hair Design Editor
+
+- `open_hair_design(category)` — open Hair Design Editor on a customizable non-base hair category.
+- `hair_groups()` — list active hair groups.
+- `enter_hair_group(group)` — select a group (index or name) and return its parameters and materials.
+- `set_hair_group_params(group, values)` — validate all entries up front and settle once; warns when
+  `Arch of Hair Length` is set to `0.5` (degenerate geometry).
+- `hair_group_action(action, group?, name?, value?, visible?)` — supports `add_procedural`,
+  `add_brush`, `clone`, `delete`, `smooth`, `flip`, `convert_to_brush`, `rename`, `visibility`,
+  `select`, `deselect`, `duplicate_material`, `set_material_color`, `delete_unused_materials`.
+- `close_hair_design(mode="save"|"save_as_new"|"discard")` — close and return to the editor with
+  save/notice modals intercepted according to `mode`.
+
+## Texture Layer Editing
+
+Dialog-free direct `VRoidCore` raster layer operations:
+
+- `textures(section?)` — list editable raster images (`texture_id = transferableId::imageId`).
+  Optional case-sensitive filter: `Face`, `Hairstyle`, `Body`, `Outfit`, `Accessories`.
+- `texture_layers(texture)` — list raster layers for a `texture_id` or index.
+- `export_texture_layer(texture, layer, mode?, path?, max_dim?, overwrite?)` — export a layer PNG
+  (returns metadata text plus optional inline image for `inline`/`both`).
+- `edit_texture_layer(texture, action, layer?, path?, name?, opacity?, visible?, alpha_locked?, blend_mode?)` —
+  supports `import_new`, `import_replace`, `set_props`, `add_empty`, `duplicate`, `delete`,
+  `move_up`, `move_down`, `merge_down`. Supports all 27 `CompositionMode` blend modes (including
+  `Luminosity` alias for `Luminocity`).
 
 ## Camera
 
@@ -340,7 +404,7 @@ stay on the developer surface (identifier parsing — `internal-api.md` §5).
   (`404` on reuse). The raw command server binds `127.0.0.1:17890` directly. Remote clients are not
   supported.
 - **Tool metadata:** `tools/list` includes MCP `annotations` (`readOnlyHint`, `destructiveHint`,
-  `idempotentHint`, `openWorldHint`) on every tool. Server version is `1.2.0`.
+  `idempotentHint`, `openWorldHint`) on every tool. Server version is `1.3.0`.
 - **HTTP framing:** every MCP response is sent with an explicit `Content-Length` and
   `Connection: close` (`KeepAlive=false`). Otherwise the runtime uses `Transfer-Encoding: chunked`,
   whose terminator is not flushed under Wine on non-keep-alive connections — the client hangs,

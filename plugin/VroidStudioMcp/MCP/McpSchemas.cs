@@ -71,8 +71,12 @@ public static class McpSchemas
         "before guessing. help() with no topic lists the topics.\n\n" +
         "TOOLS: state, status, sections, open, create, categories, enter, presets, preset_preview_list, preset_preview_range, select_preset, " +
         "create_custom_preset, import_custom_preset, export_custom_preset, set_param, set_params, undo, redo, bones, " +
-        "expressions, enter_expression, set_expression_param, set_expression_params, exit_expression, camera, screenshot, capture_views, " +
-        "save, export_vrm, main_menu, exit, batch, help. " +
+        "expressions, enter_expression, set_expression_param, set_expression_params, exit_expression, " +
+        "look, set_look, accessories, add_accessory, enter_accessory, set_accessory, remove_accessory, " +
+        "enter_photo_booth, photo_booth_state, set_photo_booth, photo_booth_capture, exit_photo_booth, " +
+        "open_hair_design, hair_groups, enter_hair_group, set_hair_group_params, hair_group_action, close_hair_design, " +
+        "textures, texture_layers, export_texture_layer, edit_texture_layer, " +
+        "camera, screenshot, capture_views, save, export_vrm, main_menu, exit, batch, help. " +
         "Use batch for several ordered operations + captures in one call (named `arguments` matching each tool's inputSchema; optional stop_on_error). " +
         "status is answered without the main-thread queue, so it works while a command or batch runs. " +
         "(ui_screenshot is a dev-only tool, disabled when dev_tools=false in the servers config.)\n";
@@ -139,7 +143,7 @@ public static class McpSchemas
             ["sessions"] =
                 "SESSIONS\n" +
                 "- open(path) and create(gender) require the model select screen. Save/main_menu first if a model is open.\n" +
-                "- state() returns {ready, updating, selectors, in_edit, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}.\n" +
+                "- state() returns {ready, updating, selectors, in_edit, screen, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}.\n" +
                 "- save: with path performs save-as; without path saves in place only if the model already has a file.\n" +
                 "- main_menu discards unsaved changes and returns to model select. exit quits (mode save|discard; exit save refuses pathless models).",
             ["paths"] = "PATHS\n- " + BuildPathHint(hostIsUnix),
@@ -180,6 +184,33 @@ public static class McpSchemas
                 "Pass format='jpeg', quality=1..100 (default 85), max_dim=64..4096 (0=no resize) for faster VLM loops.\n" +
                 "- capture_views(views, format?, quality?, max_dim?, restore_camera=true): capture a named preset " +
                 "(turnaround|cardinal|face_pack|head_pack) or explicit array of 1..12 <region>[:<angle>] views in one call and optionally restore the prior camera.",
+            ["look"] =
+                "LOOK (GeneralEditor)\n" +
+                "- look() reads all 25 Look parameters (RimLight, Shading, Outline, EyeMovement, Bounce/SpringBone).\n" +
+                "- set_look(values) accepts {path: value} using full 'Look/...' paths or short group-relative paths (e.g. 'Shading/Face/ShadingShift', 'Bounce/ErrorReduction').",
+            ["accessories"] =
+                "ACCESSORIES (AccessoryEditor)\n" +
+                "- accessories() lists templates, active instances, and attachment bones.\n" +
+                "- add_accessory(template), enter_accessory(accessory, view?), set_accessory(accessory, options), remove_accessory(accessory).\n" +
+                "- set_accessory options: bone, position [x,y,z], rotation [rx,ry,rz], scale (number or [x,y,z]), visible, editable, values {param: value}.",
+            ["photobooth"] =
+                "PHOTO BOOTH\n" +
+                "- enter_photo_booth() opens Photo Booth and returns current state plus pose, animation, hand, and expression catalogs.\n" +
+                "- photo_booth_state() inspects state; set_photo_booth(options) sets pose_mode, pose, animation, left_hand/right_hand + weights, pose_file/save_pose_file, " +
+                "expressions, auto_blink, look_at_camera, gaze, lighting, background, wind, bloom, color_grading, antialiasing, reset_*.\n" +
+                "- photo_booth_capture(mode?, format?, quality?, max_dim?, path?) captures via PhotoBoothViewModel.CaptureImage; exit_photo_booth() returns to the editor.",
+            ["hair_design"] =
+                "HAIR DESIGN EDITOR\n" +
+                "- open_hair_design(category) opens Hair Design Editor on a customizable non-base hair category (Front/Back/Side/Overall Hair/etc.).\n" +
+                "- hair_groups(), enter_hair_group(group), set_hair_group_params(group, values) (validates all entries up front; warns on Arch of Hair Length=0.5).\n" +
+                "- hair_group_action(action, options?) supports add_procedural, add_brush, clone, delete, smooth, flip, convert_to_brush, rename, visibility, select, deselect, duplicate_material, set_material_color, delete_unused_materials.\n" +
+                "- close_hair_design(mode='save'|'save_as_new'|'discard') intercepts save/notice modals and returns to the editor.",
+            ["textures"] =
+                "TEXTURE LAYER EDITING\n" +
+                "- Direct, dialog-free VRoidCore raster layer operations.\n" +
+                "- textures(section?) lists editable images (texture_id = transferableId::imageId); texture_layers(texture) lists layers.\n" +
+                "- export_texture_layer(texture, layer, mode?, path?, max_dim?, overwrite?) exports a layer PNG.\n" +
+                "- edit_texture_layer(texture, action, options?) supports import_new, import_replace, set_props, add_empty, duplicate, delete, move_up, move_down, merge_down (all 27 CompositionMode blend modes supported).",
         };
 
     public static Dictionary<string, ToolDef> BuildTools(bool hostIsUnix)
@@ -227,7 +258,7 @@ public static class McpSchemas
         var list = new List<ToolDef>
         {
             T("state",
-              "Report editor readiness and session state. Returns {ready, updating, selectors, in_edit, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}. Read-only, no side effects.",
+              "Report editor readiness and session state. Returns {ready, updating, selectors, in_edit, screen, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}. Read-only, no side effects.",
               Array.Empty<string>(), Array.Empty<string>(), new(), ro),
 
             T("sections",
@@ -431,6 +462,282 @@ public static class McpSchemas
               "Reset the expression preview and return from the Expression Editor to normal Face editing.",
               Array.Empty<string>(), Array.Empty<string>(), new(), nav),
 
+            T("look",
+              "Read all 25 Look (GeneralEditor) parameters across RimLight, Shading, Outline, EyeMovement, and Bounce/SpringBone. Read-only.",
+              Array.Empty<string>(), Array.Empty<string>(), new(), ro),
+
+            T("set_look",
+              "Set one or more Look (GeneralEditor) parameters in one settle pass. Validates all keys and values up front (zero partial writes). " +
+              "Accepts full 'Look/...' paths or group-relative short paths (e.g. 'Shading/Face/ShadingShift', 'Bounce/ErrorReduction').",
+              new[] { "values" }, new[] { "values" },
+              new()
+              {
+                  ["values"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["additionalProperties"] = true,
+                      ["description"] = "Map of {path: number|boolean|string} from look().",
+                  },
+              }, editIdemp),
+
+            T("accessories",
+              "List AccessoryEditor templates, active accessory instances, and available attachment bones. Read-only.",
+              Array.Empty<string>(), Array.Empty<string>(), new(), ro),
+
+            T("add_accessory",
+              "Add a new accessory instance from a template name or index returned by accessories(). Blocks until created.",
+              new[] { "template" }, new[] { "template" },
+              new() { ["template"] = P("string", "Template name or 0-based index from accessories().") }, edit),
+
+            T("enter_accessory",
+              "Select an accessory instance (index or name), frame the camera, and return its transform, bone, visibility, editability, and parameters.",
+              new[] { "accessory", "view" }, new[] { "accessory" },
+              new()
+              {
+                  ["accessory"] = P("string", "Accessory instance index or name from accessories()."),
+                  ["view"] = P("string", "Camera framing: auto (default), keep, reset, or <region>[:<angle>]."),
+              }, nav),
+
+            T("set_accessory",
+              "Update an accessory instance's attachment bone, transform (position/rotation/scale), visibility, editability, and/or parameters in one settle pass. Validates all fields up front.",
+              Array.Empty<string>(), new[] { "accessory" },
+              new()
+              {
+                  ["accessory"] = P("string", "Accessory instance index or name from accessories()."),
+                  ["bone"] = P("string", "Attachment bone name or index from accessories()."),
+                  ["position"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "array",
+                      ["description"] = "World position [x, y, z].",
+                      ["items"] = new Dictionary<string, object> { ["type"] = "number" },
+                      ["minItems"] = 3,
+                      ["maxItems"] = 3,
+                  },
+                  ["rotation"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "array",
+                      ["description"] = "World Euler rotation [rx, ry, rz] in degrees.",
+                      ["items"] = new Dictionary<string, object> { ["type"] = "number" },
+                      ["minItems"] = 3,
+                      ["maxItems"] = 3,
+                  },
+                  ["scale"] = new Dictionary<string, object>
+                  {
+                      ["description"] = "Positive uniform scale number or [sx, sy, sz] array.",
+                      ["oneOf"] = new List<object>
+                      {
+                          new Dictionary<string, object> { ["type"] = "number" },
+                          new Dictionary<string, object>
+                          {
+                              ["type"] = "array",
+                              ["items"] = new Dictionary<string, object> { ["type"] = "number" },
+                              ["minItems"] = 3,
+                              ["maxItems"] = 3,
+                          },
+                      },
+                  },
+                  ["visible"] = P("boolean", "Set accessory visibility."),
+                  ["editable"] = P("boolean", "Set accessory editability."),
+                  ["values"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["additionalProperties"] = true,
+                      ["description"] = "Map of {param: number|string} from enter_accessory().",
+                  },
+              }, editIdemp),
+
+            T("remove_accessory",
+              "Remove an accessory instance by index or name from accessories(). Blocks until removed.",
+              new[] { "accessory" }, new[] { "accessory" },
+              new() { ["accessory"] = P("string", "Accessory instance index or name from accessories().") }, destr),
+
+            T("enter_photo_booth",
+              "Open Photo Booth and return current state along with pose, animation, hand pose, and expression catalogs. Blocking.",
+              Array.Empty<string>(), Array.Empty<string>(), new(), nav),
+
+            T("photo_booth_state",
+              "Read current Photo Booth state (returns {active:false} if not in Photo Booth). Read-only.",
+              Array.Empty<string>(), Array.Empty<string>(), new(), ro),
+
+            T("set_photo_booth",
+              "Configure Photo Booth pose, animation, hands, pose files, expressions, gaze, lighting, background, wind, and post-processing effects. Call help('photobooth') for details.",
+              Array.Empty<string>(), Array.Empty<string>(),
+              new()
+              {
+                  ["pose_mode"] = EnumSchema("Pose mode.", "female_animation", "male_animation", "manual_pose", "animation", "pose"),
+                  ["pose"] = P("string", "Pose name or index (manual_pose mode)."),
+                  ["animation"] = P("string", "Animation name or index."),
+                  ["animation_playing"] = P("boolean", "Play or pause animation."),
+                  ["left_hand"] = P("string", "Left hand pose name or index."),
+                  ["right_hand"] = P("string", "Right hand pose name or index."),
+                  ["left_hand_weight"] = P("number", "Left hand pose weight in [0, 1]."),
+                  ["right_hand_weight"] = P("number", "Right hand pose weight in [0, 1]."),
+                  ["pose_file"] = P("string", "Host path to a .vroidpose file to load."),
+                  ["save_pose_file"] = P("string", "Host path to save the current pose (.vroidpose appended if omitted)."),
+                  ["overwrite"] = P("boolean", "Overwrite existing file when saving pose_file."),
+                  ["expressions"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["additionalProperties"] = true,
+                      ["description"] = "Map of {expression_key_or_name: number}.",
+                  },
+                  ["auto_blink"] = P("boolean", "Enable/disable auto blink."),
+                  ["look_at_camera"] = P("boolean", "Enable/disable look-at-camera."),
+                  ["gaze_sync"] = P("boolean", "Synchronize left and right gaze offsets."),
+                  ["left_gaze"] = new Dictionary<string, object> { ["type"] = "array", ["description"] = "Left eye gaze offset [x, y].", ["items"] = new Dictionary<string, object> { ["type"] = "number" }, ["minItems"] = 2, ["maxItems"] = 2 },
+                  ["right_gaze"] = new Dictionary<string, object> { ["type"] = "array", ["description"] = "Right eye gaze offset [x, y].", ["items"] = new Dictionary<string, object> { ["type"] = "number" }, ["minItems"] = 2, ["maxItems"] = 2 },
+                  ["light_intensity"] = P("number", "Directional light intensity."),
+                  ["light_altitude"] = P("number", "Light altitude in degrees."),
+                  ["light_azimuth"] = P("number", "Light azimuth in degrees."),
+                  ["light_color"] = P("string", "Light color (#RRGGBB or r,g,b in 0..1)."),
+                  ["background_color"] = P("string", "Background color (#RRGGBB or r,g,b in 0..1)."),
+                  ["background_alpha"] = P("number", "Background alpha in [0, 1]."),
+                  ["wind"] = new Dictionary<string, object> { ["type"] = "array", ["description"] = "Wind vector [x, y, z].", ["items"] = new Dictionary<string, object> { ["type"] = "number" }, ["minItems"] = 3, ["maxItems"] = 3 },
+                  ["bloom"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["description"] = "Bloom settings: {enable?, intensity?, soft_knee?, color?}.",
+                      ["additionalProperties"] = false,
+                      ["properties"] = new Dictionary<string, object>
+                      {
+                          ["enable"] = P("boolean", "Enable bloom."),
+                          ["intensity"] = P("number", "Bloom intensity."),
+                          ["soft_knee"] = P("number", "Bloom soft knee."),
+                          ["color"] = P("string", "Bloom tint (#RRGGBB or r,g,b)."),
+                      },
+                  },
+                  ["color_grading"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["description"] = "Color grading settings: {enable?, temperature?, tint?, hue_shift?, saturation?, contrast?, color_filter?}.",
+                      ["additionalProperties"] = false,
+                      ["properties"] = new Dictionary<string, object>
+                      {
+                          ["enable"] = P("boolean", "Enable color grading."),
+                          ["temperature"] = P("number", "Color temperature."),
+                          ["tint"] = P("number", "Color tint."),
+                          ["hue_shift"] = P("number", "Hue shift."),
+                          ["saturation"] = P("number", "Saturation."),
+                          ["contrast"] = P("number", "Contrast."),
+                          ["color_filter"] = P("string", "Color filter (#RRGGBB or r,g,b)."),
+                      },
+                  },
+                  ["antialiasing"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["description"] = "Antialiasing settings: {enable?, quality?: 'low'|'high'}.",
+                      ["additionalProperties"] = false,
+                      ["properties"] = new Dictionary<string, object>
+                      {
+                          ["enable"] = P("boolean", "Enable antialiasing."),
+                          ["quality"] = EnumSchema("AA quality.", "low", "high"),
+                      },
+                  },
+                  ["reset_pose"] = P("boolean", "Reset pose to default."),
+                  ["reset_lighting"] = P("boolean", "Reset lighting to default."),
+                  ["reset_wind"] = P("boolean", "Reset wind to default."),
+              }, edit),
+
+            T("photo_booth_capture",
+              "Capture the current Photo Booth image via PhotoBoothViewModel.CaptureImage. Returns metadata and optional inline image.",
+              new[] { "mode", "format", "quality", "max_dim", "path" }, Array.Empty<string>(),
+              new()
+              {
+                  ["mode"] = ModeSchema(),
+                  ["format"] = FormatSchema(),
+                  ["quality"] = IntSchema("JPEG quality (1..100, default 85; ignored for PNG).", 1, 100, 85),
+                  ["max_dim"] = IntSchema("Optional max longest edge in pixels (0=no resize, or 64..4096).", 0, 4096, 0),
+                  ["path"] = P("string", "Optional host path when mode is 'file' or 'both'."),
+              }, ro),
+
+            T("exit_photo_booth",
+              "Exit Photo Booth and return to the model editor.",
+              Array.Empty<string>(), Array.Empty<string>(), new(), nav),
+
+            T("open_hair_design",
+              "Open the Hair Design Editor on a customizable non-base hair category (e.g. 'Front Hair', 'Back Hair', 'Side Hair', 'Overall Hair').",
+              new[] { "category" }, new[] { "category" },
+              new() { ["category"] = P("string", "Hairstyle category tab name from categories('Hairstyle').") }, nav),
+
+            T("hair_groups",
+              "List hair groups currently in the open Hair Design Editor. Read-only.",
+              Array.Empty<string>(), Array.Empty<string>(), new(), ro),
+
+            T("enter_hair_group",
+              "Select a hair group (index or name) inside the Hair Design Editor and return its parameters and materials.",
+              new[] { "group" }, new[] { "group" },
+              new() { ["group"] = P("string", "Hair group index or name from hair_groups().") }, nav),
+
+            T("set_hair_group_params",
+              "Set multiple parameters of a hair group in one settle pass. Validates all entries up front; warns if Arch of Hair Length is set to 0.5.",
+              new[] { "group", "values" }, new[] { "group", "values" },
+              new()
+              {
+                  ["group"] = P("string", "Hair group index or name from hair_groups()."),
+                  ["values"] = new Dictionary<string, object>
+                  {
+                      ["type"] = "object",
+                      ["additionalProperties"] = true,
+                      ["description"] = "Map of {path|label|index: number|string} from enter_hair_group().",
+                  },
+              }, editIdemp),
+
+            T("hair_group_action",
+              "Run a Hair Design Editor group or material action (add_procedural, add_brush, clone, delete, smooth, flip, convert_to_brush, rename, visibility, select, deselect, duplicate_material, set_material_color, delete_unused_materials).",
+              Array.Empty<string>(), new[] { "action" },
+              new()
+              {
+                  ["action"] = EnumSchema("Action to perform.", "add_procedural", "add_brush", "clone", "delete", "smooth", "flip", "convert_to_brush", "rename", "visibility", "select", "deselect", "duplicate_material", "set_material_color", "delete_unused_materials"),
+                  ["group"] = P("string", "Target hair group index or name (required for group-scoped actions)."),
+                  ["name"] = P("string", "New name (required for rename; optional for clone)."),
+                  ["value"] = P("string", "Color value '#RRGGBB' or 'r,g,b' (required for set_material_color)."),
+                  ["visible"] = P("boolean", "Visibility flag (required for visibility)."),
+              }, edit),
+
+            T("close_hair_design",
+              "Close the Hair Design Editor and return to the model editor, suppressing save/notice modals according to mode.",
+              new[] { "mode" }, Array.Empty<string>(),
+              new() { ["mode"] = EnumSchema("How to handle unsaved hair design changes (default 'save').", "save", "save_as_new", "discard") }, nav),
+
+            T("textures",
+              "List editable raster textures directly from VRoidCore (dialog-free). Optional section filter: Face|Hairstyle|Body|Outfit|Accessories. Read-only.",
+              new[] { "section" }, Array.Empty<string>(),
+              new() { ["section"] = EnumSchema("Optional section filter.", "Face", "Hairstyle", "Body", "Outfit", "Accessories") }, ro),
+
+            T("texture_layers",
+              "List raster layers for a texture_id (or index) returned by textures(). Read-only.",
+              new[] { "texture" }, new[] { "texture" },
+              new() { ["texture"] = P("string", "texture_id ('transferableId::imageId') or index from textures().") }, ro),
+
+            T("export_texture_layer",
+              "Export a raster texture layer as PNG directly from VRoidCore. Returns metadata and optional inline image.",
+              new[] { "texture", "layer", "mode", "path", "max_dim", "overwrite" }, new[] { "texture", "layer" },
+              new()
+              {
+                  ["texture"] = P("string", "texture_id or index from textures()."),
+                  ["layer"] = P("string", "Layer index, node_id, or name from texture_layers()."),
+                  ["mode"] = ModeSchema(),
+                  ["path"] = P("string", "Optional host PNG path when mode is 'file' or 'both' ('.png' appended if omitted)."),
+                  ["max_dim"] = IntSchema("Optional max longest edge in pixels (0=no resize, or 64..4096).", 0, 4096, 0),
+                  ["overwrite"] = P("boolean", "Overwrite existing file at path (default false)."),
+              }, ro),
+
+            T("edit_texture_layer",
+              "Edit raster texture layers directly in VRoidCore without dialogs (import_new, import_replace, set_props, add_empty, duplicate, delete, move_up, move_down, merge_down).",
+              Array.Empty<string>(), new[] { "texture", "action" },
+              new()
+              {
+                  ["texture"] = P("string", "texture_id or index from textures()."),
+                  ["action"] = EnumSchema("Layer edit action.", "import_new", "import_replace", "set_props", "add_empty", "duplicate", "delete", "move_up", "move_down", "merge_down"),
+                  ["layer"] = P("string", "Layer index, node_id, or name (required except for import_new/add_empty)."),
+                  ["path"] = P("string", "Host image file path (required for import_new/import_replace)."),
+                  ["name"] = P("string", "Layer display name (for set_props or optional naming)."),
+                  ["opacity"] = P("number", "Layer opacity in [0, 1]."),
+                  ["visible"] = P("boolean", "Layer visibility."),
+                  ["alpha_locked"] = P("boolean", "Layer alpha-lock state."),
+                  ["blend_mode"] = P("string", "CompositionMode blend mode (all 27 supported, e.g. Normal, Multiply, Screen, Overlay, Luminocity/Luminosity)."),
+              }, edit),
+
             T("camera",
               "Control the editor camera. action: reset | frame | angles | zoom | pan | rotate | projection | view | probe. " +
               "Returns {angles:{yaw,pitch}, distance, position, rotation, projection, fov, orthographicSize}. Requires an open model.",
@@ -540,7 +847,7 @@ public static class McpSchemas
             T("help",
               "Detailed reference for a topic. help() with no topic lists available topics.",
               new[] { "topic" }, Array.Empty<string>(),
-              new() { ["topic"] = P("string", "Topic (optional): outfit, presets, hair, colors, values, tabs, camera, sessions, paths, vrm, history, skeleton, expressions, views.") }, ro),
+              new() { ["topic"] = P("string", "Topic (optional): outfit, presets, hair, colors, values, tabs, camera, sessions, paths, vrm, history, skeleton, expressions, views, look, accessories, photobooth, hair_design, textures.") }, ro),
 
             T("status",
               "Liveness/queue probe answered WITHOUT the main-thread queue (safe during a running mutation or batch). Read-only.",

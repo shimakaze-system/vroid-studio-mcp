@@ -51,6 +51,7 @@ public static class SessionHandlers
             ["updating"] = _modelUpdating,
             ["selectors"] = inEdit ? Selectors.Count : 0,
             ["in_edit"] = inEdit,
+            ["screen"] = ActiveScreen(),
             ["section"] = sectionLabel,
             ["category"] = category,
             ["dirty"] = inEdit && FileOps.IsUnsaved(),

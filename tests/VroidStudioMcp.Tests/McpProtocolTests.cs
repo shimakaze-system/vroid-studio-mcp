@@ -21,7 +21,7 @@ public class McpProtocolTests
             () => devTools,
             () => maxBatchOps,
             () => new Dictionary<string, object> { ["queued"] = 0 },
-            "1.2.0",
+            "1.3.0",
             hostIsUnix);
     }
 
@@ -86,7 +86,7 @@ public class McpProtocolTests
         var initJson = proto.Process("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}", out var sid);
         Assert.False(string.IsNullOrEmpty(sid));
         using (var doc = JsonDocument.Parse(initJson))
-            Assert.Equal("1.2.0", doc.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
+            Assert.Equal("1.3.0", doc.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
 
         Assert.Null(proto.Process("{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}", out _));
 

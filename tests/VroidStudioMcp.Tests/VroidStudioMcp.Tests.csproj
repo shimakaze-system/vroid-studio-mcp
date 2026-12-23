@@ -21,6 +21,11 @@
     <Compile Include="..\..\plugin\VroidStudioMcp\Editor\ParamCodecCore.cs" Link="Src\ParamCodecCore.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\Editor\CaptureViewsParser.cs" Link="Src\CaptureViewsParser.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\Editor\VrmExportOptions.cs" Link="Src\VrmExportOptions.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\LookSpec.cs" Link="Src\LookSpec.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\AccessoryOptions.cs" Link="Src\AccessoryOptions.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\PhotoBoothOptions.cs" Link="Src\PhotoBoothOptions.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\HairDesignOptions.cs" Link="Src\HairDesignOptions.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\TextureOptions.cs" Link="Src\TextureOptions.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpSchemas.cs" Link="Src\McpSchemas.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpProtocol.cs" Link="Src\McpProtocol.cs" />
   </ItemGroup>
