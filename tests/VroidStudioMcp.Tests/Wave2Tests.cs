@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using Xunit;
 
@@ -325,5 +327,146 @@ public class Wave2Tests
             var imgBlocks = content.EnumerateArray().Where(c => c.GetProperty("type").GetString() == "image").ToList();
             Assert.Equal(2, imgBlocks.Count);
         }
+    }
+
+    // ---------- TextureOptions.MapSection ----------
+
+    [Fact]
+    public void TextureOptions_MapSectionClassifiesAllFiveSections()
+    {
+        Assert.Equal("Accessories", TextureOptions.MapSection(null, null, "pixiv/VRoid/Attachment/GlassesHi/x.transferable"));
+        Assert.Equal("Hairstyle", TextureOptions.MapSection(null, null, "pixiv/VRoid/Hair/N00/Base/x.transferable"));
+        Assert.Equal("Body", TextureOptions.MapSection(null, null, "pixiv/VRoid/Skin/Body/N00/Preset_F/x.transferable"));
+        Assert.Equal("Outfit", TextureOptions.MapSection(null, null, "pixiv/VRoid/Clothing/Tops/N00/Default/x.transferable"));
+        Assert.Equal("Face", TextureOptions.MapSection(null, null, "pixiv/VRoid/Skin/Face/N00/Default/x.transferable"));
+        Assert.Equal("Face", TextureOptions.MapSection(null, null, "pixiv/VRoid/Face/Iris/N00/Default/x.transferable"));
+
+        Assert.Equal("Accessories", TextureOptions.MapSection("TransferableGroupType.N00.Level1.Glasses", "TransferableType.N00.GlassesHi"));
+        Assert.Equal("Accessories", TextureOptions.MapSection("TransferableGroupType.N00.Level1.AnimalEar", null));
+        Assert.Equal("Accessories", TextureOptions.MapSection("TransferableGroupType.N00.Level1.Tail", null));
+        Assert.Equal("Accessories", TextureOptions.MapSection("TransferableGroupType.N00.Level1.Hat", null));
+        Assert.Equal("Accessories", TextureOptions.MapSection("TransferableGroupType.N00.Level1.Horns", null));
+        Assert.Equal("Hairstyle", TextureOptions.MapSection("TransferableGroupType.N00.Level1.BaseHair", null));
+        Assert.Equal("Body", TextureOptions.MapSection("TransferableGroupType.N00.Level1.BodySkin", null));
+        Assert.Equal("Outfit", TextureOptions.MapSection("TransferableGroupType.N00.Level1.Tops", null));
+        Assert.Equal("Face", TextureOptions.MapSection("TransferableGroupType.N00.Level3.Iris", null));
+    }
+
+    // ---------- McpHttpFraming ----------
+
+    [Fact]
+    public void McpHttpFraming_ParsesContentLengthUtf8AndPreservesBytesPastHeaders()
+    {
+        var json = "{\"method\":\"привет\"}";
+        var bodyBytes = Encoding.UTF8.GetBytes(json);
+        var rawReq = $"POST /mcp/ HTTP/1.1\r\nHost: 127.0.0.1:17891\r\nContent-Type: application/json\r\nContent-Length: {bodyBytes.Length}\r\n\r\n";
+        var reqBytes = Encoding.ASCII.GetBytes(rawReq).Concat(bodyBytes).ToArray();
+
+        using var input = new MemoryStream(reqBytes);
+        using var resp = new MemoryStream();
+        var reader = new McpHttpFraming.BufferedByteReader(input);
+
+        Assert.True(McpHttpFraming.TryReadHeaders(reader, out var req, out var hdrErr));
+        Assert.Equal(0, hdrErr);
+        Assert.Equal("POST", req.Method);
+        Assert.Equal("/mcp/", req.Path);
+        Assert.True(McpProtocol.IsMcpEndpointPath(req.Path));
+        Assert.True(McpHttpFraming.TryReadBody(reader, resp, req, 1024, out var body, out var bodyErr));
+        Assert.Equal(0, bodyErr);
+        Assert.Equal(json, body);
+        Assert.Equal(0, resp.Length);
+    }
+
+    [Fact]
+    public void McpHttpFraming_ParsesChunkedAndExpect100Continue()
+    {
+        var part1 = Encoding.UTF8.GetBytes("{\"a\":");
+        var part2 = Encoding.UTF8.GetBytes("123}");
+        var raw =
+            "POST /mcp?x=1 HTTP/1.1\r\n" +
+            "Host: localhost\r\n" +
+            "Transfer-Encoding: chunked\r\n" +
+            "Expect: 100-continue\r\n\r\n" +
+            $"{part1.Length:x};ext=1\r\n" + Encoding.UTF8.GetString(part1) + "\r\n" +
+            $"{part2.Length:x}\r\n" + Encoding.UTF8.GetString(part2) + "\r\n" +
+            "0\r\nX-Trailer: ok\r\n\r\n";
+
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(raw));
+        using var resp = new MemoryStream();
+        var reader = new McpHttpFraming.BufferedByteReader(input);
+
+        Assert.True(McpHttpFraming.TryReadHeaders(reader, out var req, out _));
+        Assert.Equal("/mcp", req.Path);
+        Assert.True(McpProtocol.IsMcpEndpointPath(req.Path));
+        Assert.True(McpHttpFraming.TryReadBody(reader, resp, req, 1024, out var body, out var bodyErr));
+        Assert.Equal(0, bodyErr);
+        Assert.Equal("{\"a\":123}", body);
+        Assert.Equal("HTTP/1.1 100 Continue\r\n\r\n", Encoding.ASCII.GetString(resp.ToArray()));
+    }
+
+    [Fact]
+    public void McpHttpFraming_RejectsOversizedMalformedAndEof()
+    {
+        // Clean EOF before any bytes
+        using (var empty = new MemoryStream())
+        {
+            var r = new McpHttpFraming.BufferedByteReader(empty);
+            Assert.False(McpHttpFraming.TryReadHeaders(r, out _, out var err));
+            Assert.Equal(0, err);
+        }
+
+        // Malformed request line -> 400
+        using (var bad = new MemoryStream(Encoding.ASCII.GetBytes("GARBAGE\r\n\r\n")))
+        {
+            var r = new McpHttpFraming.BufferedByteReader(bad);
+            Assert.False(McpHttpFraming.TryReadHeaders(r, out _, out var err));
+            Assert.Equal(400, err);
+        }
+
+        // Oversized headers -> 431
+        var hugeHdr = "POST /mcp HTTP/1.1\r\nX-Big: " + new string('a', McpHttpFraming.MaxHeaderBytes + 100) + "\r\n\r\n";
+        using (var big = new MemoryStream(Encoding.ASCII.GetBytes(hugeHdr)))
+        {
+            var r = new McpHttpFraming.BufferedByteReader(big);
+            Assert.False(McpHttpFraming.TryReadHeaders(r, out _, out var err));
+            Assert.Equal(431, err);
+        }
+
+        // Content-Length > max -> 413
+        var tooBigCl = "POST /mcp HTTP/1.1\r\nContent-Length: 500\r\n\r\n";
+        using (var s = new MemoryStream(Encoding.ASCII.GetBytes(tooBigCl)))
+        {
+            var r = new McpHttpFraming.BufferedByteReader(s);
+            Assert.True(McpHttpFraming.TryReadHeaders(r, out var req, out _));
+            Assert.False(McpHttpFraming.TryReadBody(r, null, req, 100, out _, out var err));
+            Assert.Equal(413, err);
+        }
+
+        // Chunked > max -> 413
+        var tooBigChunk = "POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n" + new string('x', 16) + "\r\n0\r\n\r\n";
+        using (var s = new MemoryStream(Encoding.ASCII.GetBytes(tooBigChunk)))
+        {
+            var r = new McpHttpFraming.BufferedByteReader(s);
+            Assert.True(McpHttpFraming.TryReadHeaders(r, out var req, out _));
+            Assert.False(McpHttpFraming.TryReadBody(r, null, req, 8, out _, out var err));
+            Assert.Equal(413, err);
+        }
+    }
+
+    [Fact]
+    public void McpHttpFraming_WritesExplicitContentLengthAndConnectionClose()
+    {
+        using var ms = new MemoryStream();
+        var body = Encoding.UTF8.GetBytes("{\"ok\":true}");
+        var headers = new Dictionary<string, string> { ["Mcp-Session-Id"] = "abc123" };
+        McpHttpFraming.WriteResponse(ms, 200, "application/json", body, headers);
+
+        var text = Encoding.UTF8.GetString(ms.ToArray());
+        Assert.StartsWith("HTTP/1.1 200 OK\r\n", text);
+        Assert.Contains("Content-Type: application/json\r\n", text);
+        Assert.Contains($"Content-Length: {body.Length}\r\n", text);
+        Assert.Contains("Connection: close\r\n", text);
+        Assert.Contains("Mcp-Session-Id: abc123\r\n", text);
+        Assert.EndsWith("\r\n\r\n{\"ok\":true}", text);
     }
 }

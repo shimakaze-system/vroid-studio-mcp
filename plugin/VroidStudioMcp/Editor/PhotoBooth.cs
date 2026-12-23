@@ -45,7 +45,10 @@ public static class PhotoBooth
     private static object MakeScreenColor(float[] rgb)
     {
         var t = FindType("VRoid.UI.ScreenColor");
-        if (t != null && TryInvokeStatic(t, "FromRgb", out var res, out _, rgb[0], rgb[1], rgb[2]))
+        if (t == null) return null;
+        if (TryInvokeStatic(t, "FromUnityColor", out var res, out _, new Color(rgb[0], rgb[1], rgb[2], 1f)))
+            return res;
+        if (TryInvokeStatic(t, "FromRgb", out res, out _, rgb[0] * 255f, rgb[1] * 255f, rgb[2] * 255f))
             return res;
         return null;
     }
@@ -291,10 +294,7 @@ public static class PhotoBooth
         }
         if (opts.BackgroundAlpha.HasValue) { Set(pb, "ColorAlpha", opts.BackgroundAlpha.Value); bgTouched = true; }
         if (bgTouched)
-        {
-            TryInvoke(pb, "UpdateBackGroundColor", out _, out _);
             TryInvoke(pb, "BackgroundColorChanged", out _, out _);
-        }
 
         if (opts.Wind != null && windVm != null)
         {

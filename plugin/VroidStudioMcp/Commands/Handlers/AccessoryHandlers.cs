@@ -26,7 +26,13 @@ public static class AccessoryHandlers
         yield return CommandUtil.Pause(0.3f);
         var vm = Accessories.EditorVm();
         if (vm == null) { ctx.Error = "accessories: AccessoryEditor.ViewModel not captured"; yield break; }
+        Accessories.EnsureBones(vm);
         TryInvoke(vm, "UpdateInstances", out _, out _);
+        foreach (var inst in Enumerate(Get(vm, "Instances")))
+        {
+            if (Get(inst, "SelectedBoneIndex") is int bi && bi == 0)
+                TryInvoke(inst, "UpdateSelectedBoneIndex", out _, out _);
+        }
         ctx.Result = new Dictionary<string, object>
         {
             ["section"] = "Accessories",
@@ -45,23 +51,34 @@ public static class AccessoryHandlers
         yield return CommandUtil.Pause(0.3f);
         var vm = Accessories.EditorVm();
         if (vm == null) { ctx.Error = "add_accessory: AccessoryEditor.ViewModel not captured"; yield break; }
+        Accessories.EnsureBones(vm);
+        yield return CommandUtil.WaitUntil(() => !Accessories.IsModelModifying(), 10f);
 
         if (!Accessories.ResolveTemplate(vm, tplSel, out var tpl, out _, out var err))
         { ctx.Error = err; yield break; }
 
         int before = Accessories.InstanceCount(vm);
         Signals.Arm();
-        Interop.Set(vm, "SelectedTemplate", tpl);
-        if (!TryInvoke(vm, "AddSelectedTemplate", out _, out var addErr))
+        var curTpl = Get(vm, "SelectedTemplate");
+        bool ok;
+        string addErr;
+        if (SameNative(curTpl, tpl))
+            ok = TryInvoke(vm, "AddSelectedTemplate", out _, out addErr);
+        else
+            ok = TryInvoke(vm, "set_SelectedTemplate", out _, out addErr, tpl);
+        if (!ok)
         { ctx.Error = $"add_accessory: failed to add template: {addErr}"; yield break; }
-        yield return CommandUtil.WaitUntil(() => Accessories.InstanceCount(vm) > before, 15f);
+        yield return CommandUtil.WaitUntil(() => !Accessories.IsModelModifying() && Accessories.InstanceCount(vm) > before, 15f);
         yield return CommandUtil.Settle(0.8f);
 
+        TryInvoke(vm, "UpdateInstances", out _, out _);
+        Accessories.EnsureBones(vm);
         var items = Enumerate(Get(vm, "Instances")).ToList();
         if (items.Count <= before)
         { ctx.Error = "add_accessory: template did not produce a new accessory instance"; yield break; }
 
         int newIdx = items.Count - 1;
+        TryInvoke(items[newIdx], "UpdateSelectedBoneIndex", out _, out _);
         ctx.Result = Accessories.DescribeInstance(vm, items[newIdx], newIdx, includeParams: false);
     }
 
@@ -81,6 +98,7 @@ public static class AccessoryHandlers
         yield return CommandUtil.Pause(0.3f);
         var vm = Accessories.EditorVm();
         if (vm == null) { ctx.Error = "enter_accessory: AccessoryEditor.ViewModel not captured"; yield break; }
+        Accessories.EnsureBones(vm);
 
         if (!Accessories.ResolveInstance(vm, instSel, out var inst, out var idx, out var err))
         { ctx.Error = err; yield break; }
@@ -123,6 +141,7 @@ public static class AccessoryHandlers
         yield return CommandUtil.Pause(0.3f);
         var vm = Accessories.EditorVm();
         if (vm == null) { ctx.Error = "set_accessory: AccessoryEditor.ViewModel not captured"; yield break; }
+        Accessories.EnsureBones(vm);
 
         if (!Accessories.ResolveInstance(vm, instSel, out var inst, out var idx, out var rErr))
         { ctx.Error = rErr; yield break; }
@@ -172,10 +191,10 @@ public static class AccessoryHandlers
         }
 
         Signals.Arm();
+        if (opts.Editable == true) TryInvoke(inst, "SetEditability", out _, out _, true);
         if (opts.Bone != null && !Accessories.SetBone(inst, boneIdx, out var sbErr))
         { ctx.Error = sbErr; yield break; }
         if (opts.Visible.HasValue) TryInvoke(inst, "SetVisibility", out _, out _, opts.Visible.Value);
-        if (opts.Editable.HasValue) TryInvoke(inst, "SetEditability", out _, out _, opts.Editable.Value);
         if (opts.Position != null || opts.Rotation != null || opts.Scale != null)
         {
             if (!Accessories.ApplyTransform(inst, opts.Position, opts.Rotation, opts.Scale, out var trErr))
@@ -195,6 +214,7 @@ public static class AccessoryHandlers
             if (w.Clamped) item["clamped"] = true;
             applied.Add(item);
         }
+        if (opts.Editable == false) TryInvoke(inst, "SetEditability", out _, out _, false);
         yield return CommandUtil.Settle(1.0f);
 
         var res = Accessories.DescribeInstance(vm, inst, idx, includeParams: false);
@@ -211,6 +231,8 @@ public static class AccessoryHandlers
         yield return CommandUtil.Pause(0.3f);
         var vm = Accessories.EditorVm();
         if (vm == null) { ctx.Error = "remove_accessory: AccessoryEditor.ViewModel not captured"; yield break; }
+        Accessories.EnsureBones(vm);
+        yield return CommandUtil.WaitUntil(() => !Accessories.IsModelModifying(), 10f);
 
         if (!Accessories.ResolveInstance(vm, instSel, out var inst, out var idx, out var rErr))
         { ctx.Error = rErr; yield break; }
@@ -218,17 +240,23 @@ public static class AccessoryHandlers
         var name = Get(inst, "TranslatedDisplayName") as string ?? $"Accessory_{idx}";
         int before = Accessories.InstanceCount(vm);
         Interop.Set(vm, "SelectedIndex", idx);
+        if (Get(inst, "IsEditable") is bool ed && !ed)
+            TryInvoke(inst, "SetEditability", out _, out _, true);
         Signals.Arm();
         if (!TryInvoke(vm, "RemoveSelectedInstance", out _, out var remErr))
         { ctx.Error = $"remove_accessory: failed: {remErr}"; yield break; }
-        yield return CommandUtil.WaitUntil(() => Accessories.InstanceCount(vm) < before, 10f);
+        yield return CommandUtil.WaitUntil(() => !Accessories.IsModelModifying() && Accessories.InstanceCount(vm) < before, 10f);
         yield return CommandUtil.Settle(0.5f);
+
+        int remaining = Accessories.InstanceCount(vm);
+        if (remaining >= before)
+        { ctx.Error = $"remove_accessory: failed to remove '{name}'"; yield break; }
 
         ctx.Result = new Dictionary<string, object>
         {
             ["removed"] = true,
             ["name"] = name,
-            ["remaining"] = Accessories.InstanceCount(vm),
+            ["remaining"] = remaining,
         };
     }
 }

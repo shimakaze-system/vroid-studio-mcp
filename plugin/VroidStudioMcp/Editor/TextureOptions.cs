@@ -95,6 +95,37 @@ public sealed class TextureOptions
         return false;
     }
 
+    public static string MapSection(string groupType, string type, string resourceName = null)
+    {
+        if (!string.IsNullOrEmpty(resourceName))
+        {
+            if (resourceName.Contains("/Attachment/", StringComparison.OrdinalIgnoreCase)) return "Accessories";
+            if (resourceName.Contains("/Hair/", StringComparison.OrdinalIgnoreCase)) return "Hairstyle";
+            if (resourceName.Contains("/Skin/Body/", StringComparison.OrdinalIgnoreCase)) return "Body";
+            if (resourceName.Contains("/Clothing/", StringComparison.OrdinalIgnoreCase)) return "Outfit";
+            if (resourceName.Contains("/Face/", StringComparison.OrdinalIgnoreCase) ||
+                resourceName.Contains("/Skin/Face/", StringComparison.OrdinalIgnoreCase)) return "Face";
+        }
+        var s = (groupType ?? "") + "|" + (type ?? "") + "|" + (resourceName ?? "");
+        if (s.Contains("Hair", StringComparison.OrdinalIgnoreCase)) return "Hairstyle";
+        if (s.Contains("Accessory", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Glasses", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("AnimalEar", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Tail", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Hat", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Horns", StringComparison.OrdinalIgnoreCase)) return "Accessories";
+        if (s.Contains("Body", StringComparison.OrdinalIgnoreCase)) return "Body";
+        if (s.Contains("Cloth", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Tops", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Bottoms", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Onepiece", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Dress", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Shoes", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Socks", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Inner", StringComparison.OrdinalIgnoreCase)) return "Outfit";
+        return "Face";
+    }
+
     public static bool TryParseEditAction(string actionRaw, string optionsJson, out TextureOptions opts, out string error)
     {
         opts = new TextureOptions();

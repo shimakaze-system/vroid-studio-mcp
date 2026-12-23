@@ -655,7 +655,7 @@ public static class McpSchemas
               Array.Empty<string>(), Array.Empty<string>(), new(), nav),
 
             T("open_hair_design",
-              "Open the Hair Design Editor on a customizable non-base hair category (e.g. 'Front Hair', 'Back Hair', 'Side Hair', 'Overall Hair').",
+              "Open the Hair Design Editor on a customizable non-base hair category (e.g. 'Front', 'Back', 'Side', 'Overall Hair').",
               new[] { "category" }, new[] { "category" },
               new() { ["category"] = P("string", "Hairstyle category tab name from categories('Hairstyle').") }, nav),
 

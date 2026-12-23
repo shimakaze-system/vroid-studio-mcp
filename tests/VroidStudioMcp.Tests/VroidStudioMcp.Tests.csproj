@@ -27,6 +27,7 @@
     <Compile Include="..\..\plugin\VroidStudioMcp\Editor\HairDesignOptions.cs" Link="Src\HairDesignOptions.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\Editor\TextureOptions.cs" Link="Src\TextureOptions.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpSchemas.cs" Link="Src\McpSchemas.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpHttpFraming.cs" Link="Src\McpHttpFraming.cs" />
     <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpProtocol.cs" Link="Src\McpProtocol.cs" />
   </ItemGroup>
 </Project>

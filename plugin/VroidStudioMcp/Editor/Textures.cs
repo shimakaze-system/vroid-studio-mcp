@@ -53,21 +53,69 @@ public static class Textures
 
     private static object ActiveModel() => Get(Context(), "ActiveModel");
 
-    private static string MapSection(string groupType, string type)
+    private static void AddEditableImageEntry(
+        List<TextureEntry> list, HashSet<string> seen, object model,
+        Type qLayersType, string tid, string tType, string grpType, string resName,
+        string section, string sectionFilter, object imgPath)
     {
-        var s = (groupType ?? "") + "|" + (type ?? "");
-        if (s.Contains("Hair", StringComparison.OrdinalIgnoreCase)) return "Hairstyle";
-        if (s.Contains("Accessory", StringComparison.OrdinalIgnoreCase)) return "Accessories";
-        if (s.Contains("Body", StringComparison.OrdinalIgnoreCase)) return "Body";
-        if (s.Contains("Cloth", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Tops", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Bottoms", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Onepiece", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Dress", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Shoes", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Socks", StringComparison.OrdinalIgnoreCase) ||
-            s.Contains("Inner", StringComparison.OrdinalIgnoreCase)) return "Outfit";
-        return "Face";
+        if (imgPath == null) return;
+        var imgId = Get(imgPath, "ImageId") as string ?? SafeStr(imgPath);
+        var textureId = $"{tid}::{imgId}";
+        if (!seen.Add(textureId)) return;
+        if (sectionFilter != null && !string.Equals(section, sectionFilter, StringComparison.Ordinal))
+            return;
+
+        int w = 0, h = 0;
+        try
+        {
+            var editable = Invoke(model, "GetEditableImage", imgPath);
+            var prop = Get(editable, "TiledBitmapProperty");
+            var sizeObj = Get(prop, "bitmapSize");
+            ReadBitmapSize(sizeObj, out w, out h);
+        }
+        catch { }
+        int layerCount = 0;
+        if (TryNewObj(qLayersType, out var qLayers, out _, imgPath))
+            layerCount = Enumerate(Invoke(qLayers, "Execute", model)).Count();
+
+        list.Add(new TextureEntry
+        {
+            Index = list.Count,
+            TextureId = textureId,
+            TransferableId = tid,
+            ImageId = imgId,
+            Section = section,
+            Type = tType,
+            GroupType = grpType,
+            ResourceName = resName,
+            Path = imgPath,
+            Width = w,
+            Height = h,
+            LayerCount = layerCount,
+        });
+    }
+
+    private static HashSet<string> CollectHairMaterialImageIds(object baseCol)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var global = Get(baseCol, "Global");
+            var hairMats = Get(global, "HairMaterials");
+            foreach (var kv in Enumerate(hairMats))
+            {
+                var mat = Get(kv, "Value");
+                if (mat == null) continue;
+                foreach (var propName in new[] { "MainTexture", "EmissionMapTexture" })
+                {
+                    var texOverride = Get(mat, propName);
+                    var imgId = Get(texOverride, "SpecificOverrideId") as string;
+                    if (!string.IsNullOrEmpty(imgId)) ids.Add(imgId);
+                }
+            }
+        }
+        catch { }
+        return ids;
     }
 
     public static List<TextureEntry> Discover(string sectionFilter, out string error)
@@ -81,57 +129,81 @@ public static class Textures
         if (qPathsType == null || qLayersType == null)
         { error = "textures: VRoidCore editable image query types not found"; return null; }
 
-        var leafDict = Invoke(model, "GetActiveLeafTransferables");
         var list = new List<TextureEntry>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var visitedTids = new HashSet<string>(StringComparer.Ordinal);
+
+        // Pass 1: active leaf transferables
+        var leafDict = Invoke(model, "GetActiveLeafTransferables");
         foreach (var kv in Enumerate(leafDict))
         {
             var info = Get(kv, "Value");
             if (info == null) continue;
             var tid = Get(info, "Id") as string ?? Get(kv, "Key") as string;
             if (string.IsNullOrEmpty(tid)) continue;
+            visitedTids.Add(tid);
             var tType = Get(info, "Type") as string;
             var grpType = Get(info, "GroupType") as string;
             var resName = Get(info, "ResourceName") as string;
-            var section = MapSection(grpType, tType);
+            var section = TextureOptions.MapSection(grpType, tType, resName);
             if (sectionFilter != null && !string.Equals(section, sectionFilter, StringComparison.Ordinal))
                 continue;
 
             if (!TryNewObj(qPathsType, out var qPaths, out _, tid)) continue;
             var imgPaths = Invoke(qPaths, "Execute", model);
             foreach (var imgPath in Enumerate(imgPaths))
-            {
-                if (imgPath == null) continue;
-                var imgId = Get(imgPath, "ImageId") as string ?? SafeStr(imgPath);
-                int w = 0, h = 0;
-                try
-                {
-                    var editable = Invoke(model, "GetEditableImage", imgPath);
-                    var prop = Get(editable, "TiledBitmapProperty");
-                    var sizeObj = Get(prop, "bitmapSize");
-                    ReadBitmapSize(sizeObj, out w, out h);
-                }
-                catch { }
-                int layerCount = 0;
-                if (TryNewObj(qLayersType, out var qLayers, out _, imgPath))
-                    layerCount = Enumerate(Invoke(qLayers, "Execute", model)).Count();
+                AddEditableImageEntry(list, seen, model, qLayersType, tid, tType, grpType, resName, section, sectionFilter, imgPath);
+        }
 
-                list.Add(new TextureEntry
-                {
-                    Index = list.Count,
-                    TextureId = $"{tid}::{imgId}",
-                    TransferableId = tid,
-                    ImageId = imgId,
-                    Section = section,
-                    Type = tType,
-                    GroupType = grpType,
-                    ResourceName = resName,
-                    Path = imgPath,
-                    Width = w,
-                    Height = h,
-                    LayerCount = layerCount,
-                });
+        // Pass 2: non-leaf or remaining transferables in model.Transferables
+        var allTransferables = Get(model, "Transferables");
+        foreach (var kv in Enumerate(allTransferables))
+        {
+            var tid = Get(kv, "Key") as string;
+            var transferable = Get(kv, "Value");
+            if (string.IsNullOrEmpty(tid) || transferable == null || visitedTids.Contains(tid)) continue;
+            visitedTids.Add(tid);
+
+            var tType = Get(transferable, "TypeId") as string;
+            var header = Get(transferable, "Header");
+            var resName = Get(header, "ResourceName") as string;
+            var section = TextureOptions.MapSection(null, tType, resName);
+            if (sectionFilter != null && !string.Equals(section, sectionFilter, StringComparison.Ordinal))
+                continue;
+
+            if (!TryNewObj(qPathsType, out var qPaths, out _, tid)) continue;
+            var imgPaths = Invoke(qPaths, "Execute", model);
+            foreach (var imgPath in Enumerate(imgPaths))
+                AddEditableImageEntry(list, seen, model, qLayersType, tid, tType, null, resName, section, sectionFilter, imgPath);
+        }
+
+        // Pass 3: BaseCollection.Common.Images (hair materials, base editable images)
+        var baseCol = Get(model, "BaseCollection");
+        var common = Get(baseCol, "Common");
+        var images = Get(common, "Images");
+        var imgPathType = FindType("VRoidCore.Common.SpecificTypes.EditableImagePath");
+        if (images != null && imgPathType != null)
+        {
+            var hairImageIds = CollectHairMaterialImageIds(baseCol);
+            foreach (var kv in Enumerate(images))
+            {
+                var imgId = Get(kv, "Key") as string;
+                var img = Get(kv, "Value");
+                if (string.IsNullOrEmpty(imgId) || img == null) continue;
+                // Check Image.Type before calling EditableImage getter (throws when Type != EditableImage).
+                if (!string.Equals(SafeStr(Get(img, "Type")), "EditableImage", StringComparison.Ordinal))
+                    continue;
+                if (!TryNewObj(imgPathType, out var imgPath, out _, "Base", imgId))
+                    continue;
+                var info = Get(img, "TransferElementInfo");
+                var infoHint = SafeStr(Get(info, "Name")) ?? "";
+                var section = hairImageIds.Contains(imgId)
+                    ? "Hairstyle"
+                    : TextureOptions.MapSection(null, null, infoHint);
+                AddEditableImageEntry(list, seen, model, qLayersType, "Base", "BaseCollection", null, infoHint, section, sectionFilter, imgPath);
             }
         }
+
         return list;
     }
 

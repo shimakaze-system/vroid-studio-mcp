@@ -279,6 +279,32 @@ public static class Interop
             catch { }
         }
 
+        // strategy 2b: lazy LINQ IEnumerable<T> (e.g. ExpressionParameter*ViewModel Select iterators)
+        if (o is Il2CppObjectBase)
+        {
+            var elem = FirstGenericArg(o.GetType());
+            if (elem != null && typeof(Il2CppObjectBase).IsAssignableFrom(elem))
+            {
+                try
+                {
+                    var enumIface = typeof(Il2CppSystem.Collections.Generic.IEnumerable<>).MakeGenericType(elem);
+                    var listType = typeof(Il2CppSystem.Collections.Generic.List<>).MakeGenericType(elem);
+                    var ctor = listType.GetConstructor(new[] { enumIface });
+                    if (ctor != null)
+                    {
+                        var asEnum = enumIface.IsInstanceOfType(o) ? o : RewrapTo(o, enumIface);
+                        if (asEnum != null)
+                        {
+                            var materialized = ctor.Invoke(new[] { asEnum });
+                            var sub = IndexedRead(materialized, BF);
+                            if (sub != null) return sub;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
         // strategy 3: last resort. A native rank-1 reference array behind a generic proxy whose
         // array class the managed rewrap could not resolve (e.g. the custom-item
         // IReadOnlyCollection<T> proxy). Read it through Il2CppReferenceArray<T> after checking the

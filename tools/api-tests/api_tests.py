@@ -835,7 +835,7 @@ class Harness:
             return
         self.ensure_model_select()
         self.tool_ok("open", {"path": self.model})
-        opened = json.loads(self.tool_ok("open_hair_design", {"category": "Front Hair"}, timeout=max(self.timeout, 45)))
+        opened = json.loads(self.tool_ok("open_hair_design", {"category": "Front"}, timeout=max(self.timeout, 45)))
         self.check("hair_design.open", opened.get("active") is True, opened.get("category"))
         st = json.loads(self.tool_ok("state"))
         self.check("hair_design.state-screen", st.get("screen") == "hair_design", st.get("screen"))

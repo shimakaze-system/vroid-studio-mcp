@@ -397,18 +397,18 @@ stay on the developer surface (identifier parsing — `internal-api.md` §5).
 
 ## Implementation notes
 
-- **Network & security:** `HttpListener` binds `0.0.0.0:17891`, so the MCP handler explicitly rejects
-  non-loopback clients (`RemoteEndPoint` → `403`) and cross-origin browser requests (`Origin` must be
-  absent or loopback `http`/`https` → otherwise `403`). Request bodies are capped at 16 MB (`413`),
-  responses expose `Access-Control-Expose-Headers: Mcp-Session-Id`, and `DELETE` revokes the session
-  (`404` on reuse). The raw command server binds `127.0.0.1:17890` directly. Remote clients are not
-  supported.
+- **Network & security:** `TcpListener` binds the configured MCP host/port (`127.0.0.1:17891` by
+  default), and the MCP handler explicitly rejects non-loopback clients (`RemoteEndPoint` → `403` when
+  bound to loopback) and cross-origin browser requests (`Origin` must be absent or loopback
+  `http`/`https` → otherwise `403`). Request headers are capped at 64 KB (`431`), request bodies are
+  capped at 16 MB (`413`), responses expose `Access-Control-Expose-Headers: Mcp-Session-Id`, and
+  `DELETE` revokes the session (`404` on reuse). The raw command server binds `127.0.0.1:17890`
+  directly. Remote clients are not supported.
 - **Tool metadata:** `tools/list` includes MCP `annotations` (`readOnlyHint`, `destructiveHint`,
   `idempotentHint`, `openWorldHint`) on every tool. Server version is `1.3.0`.
-- **HTTP framing:** every MCP response is sent with an explicit `Content-Length` and
-  `Connection: close` (`KeepAlive=false`). Otherwise the runtime uses `Transfer-Encoding: chunked`,
-  whose terminator is not flushed under Wine on non-keep-alive connections — the client hangs,
-  connections leak, and the listener stops accepting after roughly 140 sequential requests
-  (covered by `protocol` → `sequential-300`).
+- **HTTP framing:** MCP runs HTTP/1.1 framing directly over `TcpListener` (`McpHttpFraming.cs`) to
+  bypass Wine's `httpapi.dll` (`HttpListener`), which leaks accepted connections in `CLOSE-WAIT` and
+  stalls after dozens of sequential requests. Every response carries an explicit `Content-Length` and
+  `Connection: close` (covered by `protocol` → `sequential-300`).
 - `IsChecked` (`ColorViewModelBase`) toggles an overlay (`*_OverlayColorDisableFlag`); the UI has
   almost no explicit checkboxes, and it is not needed for the current surface.
