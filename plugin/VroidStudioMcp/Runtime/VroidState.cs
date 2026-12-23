@@ -17,6 +17,8 @@ public static class VroidState
     internal static object _loadErrorDialog;
     internal static object _loadErrorProvider;
     internal static object _vrmExportVm;
+    internal static object _photoBoothScreenVm;
+    internal static object _hairDesignScreenVm;
     internal static object _modelUpdater;
     internal static volatile bool _canUndo;
     internal static volatile bool _canRedo;
@@ -35,6 +37,15 @@ public static class VroidState
     internal static volatile bool _inEdit;
 
     [ThreadStatic] internal static int _refreshDepth;
+
+    public static string ActiveScreen()
+    {
+        if (!_inEdit) return "model_select";
+        if (_vrmExportVm != null) return "vrm_export";
+        if (_photoBoothScreenVm != null) return "photo_booth";
+        if (HairDesign.IsActive()) return "hair_design";
+        return "editor";
+    }
 
     public static object MainActionHandler()
     {
@@ -57,7 +68,31 @@ public static class VroidState
 
     public static void OnVrmExportDeactivate(object __instance)
     {
-        try { if (ReferenceEquals(_vrmExportVm, __instance) || __instance == null) _vrmExportVm = null; }
+        try { if (SameNative(_vrmExportVm, __instance) || __instance == null) _vrmExportVm = null; }
+        catch { }
+    }
+
+    public static void OnPhotoBoothActivate(object __instance)
+    {
+        try { if (__instance != null) _photoBoothScreenVm = __instance; }
+        catch { }
+    }
+
+    public static void OnPhotoBoothDeactivate(object __instance)
+    {
+        try { if (SameNative(_photoBoothScreenVm, __instance) || __instance == null) _photoBoothScreenVm = null; }
+        catch { }
+    }
+
+    public static void OnHairDesignActivate(object __instance)
+    {
+        try { if (__instance != null) _hairDesignScreenVm = __instance; }
+        catch { }
+    }
+
+    public static void OnHairDesignDeactivate(object __instance)
+    {
+        try { if (SameNative(_hairDesignScreenVm, __instance) || __instance == null) _hairDesignScreenVm = null; }
         catch { }
     }
 
@@ -125,6 +160,8 @@ public static class VroidState
         _inEdit = false; _modelReady = false; _modelUpdating = false;
         _editRootVm = null;
         _vrmExportVm = null;
+        _photoBoothScreenVm = null;
+        _hairDesignScreenVm = null;
         _modelUpdater = null;
         _canUndo = false;
         _canRedo = false;
@@ -133,6 +170,7 @@ public static class VroidState
         _loadErrorDialog = null;
         _loadErrorProvider = null;
         _awaitingLoadError = false;
+        HairDesign.ResetSession();
         Colors.ResetSession();
         CameraApi.ResetSession();
     }

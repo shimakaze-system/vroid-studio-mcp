@@ -153,6 +153,53 @@ public static class Interop
         }
     }
 
+    public static bool SameNative(object a, object b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is Il2CppObjectBase oa && b is Il2CppObjectBase ob)
+            return oa.Pointer != IntPtr.Zero && oa.Pointer == ob.Pointer;
+        return false;
+    }
+
+    private static List<object> TryEnumerateIl2CppDictionary(Il2CppObjectBase o, BindingFlags bf)
+    {
+        if (o == null || o.Pointer == IntPtr.Zero) return null;
+        try
+        {
+            static bool IsIl2CppDictIface(Type t)
+            {
+                if (!t.IsGenericType || t.GetGenericArguments().Length != 2) return false;
+                var def = t.GetGenericTypeDefinition();
+                var ns = def.Namespace;
+                if (ns != "Il2CppSystem.Collections.Generic") return false;
+                return def.Name == "Dictionary`2" || def.Name == "IReadOnlyDictionary`2" || def.Name == "IDictionary`2";
+            }
+
+            var rt = o.GetType();
+            var match = IsIl2CppDictIface(rt) ? rt : rt.GetInterfaces().FirstOrDefault(IsIl2CppDictIface);
+            if (match == null) return null;
+
+            var gArgs = match.GetGenericArguments();
+            var dictType = typeof(Il2CppSystem.Collections.Generic.Dictionary<,>).MakeGenericType(gArgs[0], gArgs[1]);
+            var dict = dictType.IsInstanceOfType(o) ? o : RewrapTo(o, dictType);
+            if (dict == null) return null;
+
+            var countObj = dictType.GetProperty("Count", bf)?.GetValue(dict);
+            if (countObj == null) return null;
+            int count = Convert.ToInt32(countObj);
+            if (count <= 0) return new List<object>();
+
+            var kvType = typeof(Il2CppSystem.Collections.Generic.KeyValuePair<,>).MakeGenericType(gArgs[0], gArgs[1]);
+            var arrType = typeof(Il2CppReferenceArray<>).MakeGenericType(kvType);
+            var arr = Activator.CreateInstance(arrType, new object[] { (long)count });
+            var copyTo = dictType.GetMethod("CopyTo", new[] { arrType, typeof(int) });
+            if (copyTo == null) return null;
+            copyTo.Invoke(dict, new object[] { arr, 0 });
+            return IndexedRead(arr, bf);
+        }
+        catch { return null; }
+    }
+
     public static List<object> EnumerateList(object o)
     {
         var res = new List<object>();
@@ -165,6 +212,12 @@ public static class Interop
         }
 
         const BindingFlags BF = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+        if (o is Il2CppObjectBase dictObj)
+        {
+            var dictItems = TryEnumerateIl2CppDictionary(dictObj, BF);
+            if (dictItems != null) return dictItems;
+        }
 
         // strategy 0: re-wrap il2cpp generic collection into its concrete List<T> proxy
         if (o is Il2CppObjectBase)
@@ -398,6 +451,56 @@ public static class Interop
         foreach (var ch in s) sb.Append(Array.IndexOf(bad, ch) >= 0 || ch == '/' || ch == '\\' ? '_' : ch);
         return sb.ToString();
     }
+    private static MethodInfo SelectOverload(List<MethodInfo> cands, object[] args)
+    {
+        var sameLen = cands.Where(x => x.GetParameters().Length == args.Length).ToList();
+        if (sameLen.Count == 1) return sameLen[0];
+        if (sameLen.Count > 1)
+        {
+            foreach (var m in sameLen)
+            {
+                var ps = m.GetParameters();
+                bool match = true;
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    if (args[i] == null)
+                    {
+                        if (ps[i].ParameterType.IsValueType && Nullable.GetUnderlyingType(ps[i].ParameterType) == null)
+                        { match = false; break; }
+                        continue;
+                    }
+                    if (!ps[i].ParameterType.IsInstanceOfType(args[i]) &&
+                        !(args[i] is Il2CppObjectBase && typeof(Il2CppObjectBase).IsAssignableFrom(ps[i].ParameterType)))
+                    { match = false; break; }
+                }
+                if (match) return m;
+            }
+            return sameLen[0];
+        }
+        return cands[0];
+    }
+
+    private static object[] CoerceArgs(ParameterInfo[] ps, object[] args)
+    {
+        if (args == null || args.Length == 0 || ps == null || ps.Length != args.Length) return args;
+        object[] coerced = null;
+        for (int i = 0; i < ps.Length; i++)
+        {
+            var a = args[i];
+            if (a is Il2CppObjectBase && !ps[i].ParameterType.IsInstanceOfType(a) &&
+                typeof(Il2CppObjectBase).IsAssignableFrom(ps[i].ParameterType))
+            {
+                var cast = RewrapTo(a, ps[i].ParameterType);
+                if (cast != null)
+                {
+                    coerced ??= (object[])args.Clone();
+                    coerced[i] = cast;
+                }
+            }
+        }
+        return coerced ?? args;
+    }
+
     public static object Invoke(object instance, string method, params object[] args)
     {
         if (instance == null) return null;
@@ -407,8 +510,8 @@ public static class Interop
             var cands = obj.GetType().GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                 .Where(x => x.Name == method).ToList();
             if (cands.Count == 0) return null;
-            var m = cands.FirstOrDefault(x => x.GetParameters().Length == args.Length) ?? cands[0];
-            return m.Invoke(obj, args);
+            var m = SelectOverload(cands, args);
+            return m.Invoke(obj, CoerceArgs(m.GetParameters(), args));
         }
         catch (Exception e) { PluginLog.LogError($"{method} failed: {(e.InnerException ?? e).Message}"); return null; }
     }
@@ -424,8 +527,8 @@ public static class Interop
             var cands = obj.GetType().GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                 .Where(x => x.Name == method).ToList();
             if (cands.Count == 0) { error = $"method '{method}' not found"; return false; }
-            var m = cands.FirstOrDefault(x => x.GetParameters().Length == args.Length) ?? cands[0];
-            result = m.Invoke(obj, args);
+            var m = SelectOverload(cands, args);
+            result = m.Invoke(obj, CoerceArgs(m.GetParameters(), args));
             return true;
         }
         catch (Exception e) { error = (e.InnerException ?? e).Message; return false; }
@@ -441,10 +544,52 @@ public static class Interop
             var cands = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                 .Where(x => x.Name == method).ToList();
             if (cands.Count == 0) { error = $"method '{method}' not found"; return false; }
-            var m = cands.FirstOrDefault(x => x.GetParameters().Length == args.Length) ?? cands[0];
-            result = m.Invoke(null, args);
+            var m = SelectOverload(cands, args);
+            result = m.Invoke(null, CoerceArgs(m.GetParameters(), args));
             return true;
         }
         catch (Exception e) { error = (e.InnerException ?? e).Message; return false; }
+    }
+
+    /// <summary>Construct an instance by selecting a matching constructor and coercing IL2CPP proxy arguments.</summary>
+    public static bool TryNewObj(Type type, out object instance, out string error, params object[] args)
+    {
+        instance = null; error = null;
+        if (type == null) { error = "type is null"; return false; }
+        try
+        {
+            var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .Where(c => c.GetParameters().Length == args.Length).ToList();
+            if (ctors.Count == 0) { error = $"no {args.Length}-arg constructor on {type.FullName}"; return false; }
+            ConstructorInfo chosen = ctors[0];
+            if (ctors.Count > 1)
+            {
+                foreach (var c in ctors)
+                {
+                    var ps = c.GetParameters();
+                    bool match = true;
+                    for (int i = 0; i < ps.Length; i++)
+                    {
+                        if (args[i] == null) continue;
+                        if (!ps[i].ParameterType.IsInstanceOfType(args[i]) &&
+                            !(args[i] is Il2CppObjectBase && typeof(Il2CppObjectBase).IsAssignableFrom(ps[i].ParameterType)))
+                        { match = false; break; }
+                    }
+                    if (match) { chosen = c; break; }
+                }
+            }
+            instance = chosen.Invoke(CoerceArgs(chosen.GetParameters(), args));
+            return instance != null;
+        }
+        catch (Exception e) { error = (e.InnerException ?? e).Message; return false; }
+    }
+
+    /// <summary>Execute a VRoidCore editing command through Context.ExecuteSyncCommand, coercing to ISyncCommand.</summary>
+    public static bool ExecuteSyncCommand(object context, object command, out string error)
+    {
+        error = null;
+        if (context == null) { error = "VRoidCore Context is null"; return false; }
+        if (command == null) { error = "command is null"; return false; }
+        return TryInvoke(context, "ExecuteSyncCommand", out _, out error, command);
     }
 }
