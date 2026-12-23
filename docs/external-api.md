@@ -51,14 +51,18 @@ attackers.
 
 ## Session state
 
-`state` → `{ready, updating, selectors, in_edit, section}`.
+`state` → `{ready, updating, selectors, in_edit, section, category, dirty, path, can_undo, can_redo, height_cm, recent_dialogs}`.
 
 - `in_edit` — a model is being edited (true after `open` or activation of the edit root; false on the
   model-select screen and before the first open). Tracked by the `EditRootScreen.OnScreenActivate` /
   `BackToModelSelect` hooks with a plugin-owned `_inEdit` flag, because `IsEditModelActive` is not
   reset when returning to the menu.
 - `ready = modelReady && in_edit`; `updating` — a rebuild is in progress (`IsUpdatingModel
-  true→false`); `section` — the current section, or `null` outside the editor.
+  true→false`); `section` — the current section, or `null` outside the editor; `category` — active
+  category tab name (or `"Expression Editor"` when expression mode is active).
+- `dirty` — unsaved-changes flag; `path` — host path of the open file or `null`; `can_undo` /
+  `can_redo` — history availability; `height_cm` — live avatar height in cm when ready (else `null`);
+  `recent_dialogs` — bounded ring buffer of the most recent 10 dialog `SHOW` events.
 - `open` returns once `in_edit` and `ready` are true (model built, camera reset).
 
 ## Sections
@@ -97,9 +101,10 @@ Kind and counters are read from the eager VM collection and are correct immediat
 up by entering. Outfit is the exception: its sliders belong to the applied item, so its tabs always
 report `preset-only`/`0` and the authoritative source is `enter` after selecting an item.
 
-**`Expression Editor` is masked.** The node exists in the engine tree but is not exposed: it is not
-listed by `categories`, and `enter`/`presets` respond `no tab`. Its data lives in
-`FaceEditor.ViewModel`, not in the category tree (see `internal-api.md` §7).
+**`Expression Editor` is masked from `categories`/`enter`.** The node exists in the engine tree as
+an entry button whose data lives in `FaceEditor.ViewModel`, not in the category tree (see
+`internal-api.md` §7). It is exposed through dedicated tools (`expressions`, `enter_expression`,
+`set_expression_param`, `set_expression_params`, `exit_expression`).
 
 **Preset names.** VRoid provides no human-readable names. `presets` returns a single `name` field per
 preset: a human-readable label when known, otherwise the internal identifier; the empty/Clear preset
@@ -186,7 +191,22 @@ model.
   (the same payload as `enter`), which lets an Outfit client obtain the new item's sliders without a
   second `enter`.
 - `set_param(...)` — the single setter for numeric/combined and color values; the global `path` from
-  `enter` is preferred, `index` is short-lived.
+  `enter` is preferred, `index` is short-lived. Setting `Hairstyle/Main` or `Hairstyle/Emission`
+  when custom hair materials are active succeeds and includes a `warnings` array.
+- `set_params(section, category, values)` — apply an order-preserving object `{selector: value}` to
+  one category in a single engine rebuild. Validates all selectors and values up front (zero partial
+  writes on error). Returns `{section, category, count, applied, warnings?}`.
+- `undo(steps=1)` / `redo(steps=1)` — step editor history (`steps` in `1..50`), settling each step.
+  Returns `{applied, requested, can_undo, can_redo}` (returns `applied:0` when nothing is available).
+- `bones(scope="core"|"all")` — read live humanoid bone positions and proportions (`height_cm`,
+  `floor_y`, `head_top_y`, `proportions`, `bones`). TCP dev also supports `bones probe`.
+- `expressions()` / `enter_expression(expression, view?)` / `set_expression_param(expression, param, value)` /
+  `set_expression_params(expression, values)` / `exit_expression()` — dedicated Expression Editor
+  workflow. Entering a normal Face tab via `categories`/`enter`/`presets`/`select_preset`/`set_param(s)`
+  automatically exits expression mode.
+- `export_vrm(path, format="vrm1"|"vrm0", overwrite=false, ...)` — dialog-free VRM 1.0 / 0.x export
+  with optional metadata, license/permission, and optimization overrides (unset fields reuse the app's
+  stored defaults). Always returns to the editor. Call `help('vrm')` for the full field list.
 - `create_custom_preset(section, category, name)` — create a named custom preset (a Custom sub-tab
   item) in one call; `name` is applied through the dialog-free registry rename, so it gets a
   meaningful identifier immediately. Returns `{section, category, id, name, kind:"custom", renamed}`
@@ -228,23 +248,29 @@ model.
   clothing/hairstyle/eyes reflect the real preset. All previews carry the editor's fixed
   light/self-shadowing (e.g. a pink shadow on the neck), which is not a parameter and cannot be
   removed (the Look section is outside the API).
-- `screenshot(mode)` — preview-only PNG. `inline` (MCP default) returns a base64 image without writing
-  to disk; `file` writes `screenshot.png` (raw-protocol default); `both` does both. Requires an open
-  model; `ui_screenshot` is the exception and works without one.
+- `screenshot(mode?, format?, quality?, max_dim?)` — preview-only capture without UI. Defaults to
+  `mode="inline"` (MCP) / `"file"` (TCP), `format="png"`. Optional `format="jpeg"`, `quality`
+  (`1..100`, default `85`), and `max_dim` (`0` = no resize, or `64..4096`) enable smaller, faster VLM
+  captures. Requires an open model; `ui_screenshot` is the exception and works without one.
+- `capture_views(views, format?, quality?, max_dim?, restore_camera=true)` — capture a named view
+  preset (`turnaround` | `cardinal` | `face_pack` | `head_pack`) or an array of 1..12
+  `<region>[:<angle>]` views in one call, optionally restoring the prior camera afterward.
 - `main_menu()` — return to the main menu (resets the dirty flag, no dialog).
 - **`batch`** — an array of operations executed sequentially on the main thread with a per-element
   result: `{method, arguments}` objects (MCP) or an array of commands (raw protocol). MCP `batch` takes
   **named arguments only**: `arguments` is an object with exactly the same keys as that tool's
   `inputSchema` (e.g. `{"method":"enter","arguments":{"section":"Face","category":"Irises"}}`,
-  `{"method":"hair_group_add","arguments":{"category":"Front","from":"look/fringe","name":"Bangs"}}`).
+  `{"method":"set_params","arguments":{"section":"Face","category":"Irises","values":{"Iris Size (X)":"0.8"}}}`).
   A positional array in `arguments` is rejected, an unknown key or a missing required argument is an
-  error, so an operation can never silently land on the wrong parameter. `method` is any tool name,
-  including `help`; array-valued arguments (e.g. `preset_preview_list` `indexes`) stay JSON arrays.
-  For image-returning operations (`screenshot`, `ui_screenshot`, `preset_preview_*` with
-  `inline`/`both`) it appends inline image blocks, each preceded by an `[op N] <method>` text marker,
-  capped at 12 images / 8 MB per batch (excess dropped). The raw protocol returns text only. Batch
-  size is bounded by `max_batch_ops` (`servers.json`, default 200, 0 = unlimited); exceeding it is an
-  error before the batch starts. Raw-protocol operation arguments also accept `args`/`params`.
+  error across all tools, so an operation can never silently land on the wrong parameter. Optional
+  `stop_on_error` (default `false`) stops after the first failed op and emits a `[stopped]` marker.
+  `method` is any tool name, including `help`; array-valued arguments (e.g. `preset_preview_list`
+  `indexes`) stay JSON arrays. For image-returning operations (`screenshot`, `ui_screenshot`,
+  `capture_views`, `preset_preview_*` with `inline`/`both`) it appends inline image blocks, each
+  preceded by an `[op N] <method>` text marker, capped at 12 images / 8 MB per batch; excess images
+  emit a `[truncated]` text notice. The raw protocol returns text only. Batch size is bounded by
+  `max_batch_ops` (`servers.json`, default 200, 0 = unlimited); exceeding it is an error before the
+  batch starts. Raw-protocol operation arguments also accept `args`/`params`.
 - **`status`** (MCP) — a liveness/queue probe answered **outside the main-thread queue** (like the
   JSON-RPC `ping`), so it works during a mutation or batch. Returns `{inflight?, inflight_seconds?,
   queued, batch?}`: the current command (if running > 3 s), the queue length, and the batch position
@@ -307,14 +333,18 @@ stay on the developer surface (identifier parsing — `internal-api.md` §5).
 
 ## Implementation notes
 
-- **Network:** `HttpListener` binds `0.0.0.0:17891`, so the MCP handler explicitly rejects
-  non-loopback clients (`RemoteEndPoint` → `403`). The raw command server binds `127.0.0.1:17890`
-  directly. Remote clients are not supported.
+- **Network & security:** `HttpListener` binds `0.0.0.0:17891`, so the MCP handler explicitly rejects
+  non-loopback clients (`RemoteEndPoint` → `403`) and cross-origin browser requests (`Origin` must be
+  absent or loopback `http`/`https` → otherwise `403`). Request bodies are capped at 16 MB (`413`),
+  responses expose `Access-Control-Expose-Headers: Mcp-Session-Id`, and `DELETE` revokes the session
+  (`404` on reuse). The raw command server binds `127.0.0.1:17890` directly. Remote clients are not
+  supported.
+- **Tool metadata:** `tools/list` includes MCP `annotations` (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`) on every tool. Server version is `1.2.0`.
 - **HTTP framing:** every MCP response is sent with an explicit `Content-Length` and
   `Connection: close` (`KeepAlive=false`). Otherwise the runtime uses `Transfer-Encoding: chunked`,
   whose terminator is not flushed under Wine on non-keep-alive connections — the client hangs,
   connections leak, and the listener stops accepting after roughly 140 sequential requests
   (covered by `protocol` → `sequential-300`).
-- **Undo/redo** exists in the engine history (`Context`) but is not exposed yet.
 - `IsChecked` (`ColorViewModelBase`) toggles an overlay (`*_OverlayColorDisableFlag`); the UI has
   almost no explicit checkboxes, and it is not needed for the current surface.

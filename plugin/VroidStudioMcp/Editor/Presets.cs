@@ -230,14 +230,14 @@ public static class Presets
         var context = Get(item, "_context");
         if (model == null || registry == null || globalBus == null || context == null)
         { error = "rename: custom item is missing registry/model/context"; return false; }
-        try
+        // RenameNotSelectedCustomItem rewrites the item's file (DisplayName persists). The
+        // "selected" path only renames the worn transferable in the model and does not update the
+        // file, so always use the not-selected registry path.
+        if (!TryInvoke(registry, "RenameNotSelectedCustomItem", out _, out var invokeErr, model, globalBus, newName, context, null))
         {
-            // RenameNotSelectedCustomItem rewrites the item's file (DisplayName persists). The
-            // "selected" path only renames the worn transferable in the model and does not update the
-            // file, so always use the not-selected registry path.
-            Invoke(registry, "RenameNotSelectedCustomItem", model, globalBus, newName, context, null);
+            error = $"rename failed: {invokeErr}";
+            return false;
         }
-        catch (Exception e) { error = $"rename failed: {e.Message}"; return false; }
         return true;
     }
 }

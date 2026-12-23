@@ -125,11 +125,11 @@ public static class Interop
     /// that keeps covariance working and refuses a mismatched FirstGenericArg guess.</summary>
     private static List<object> TryReadNativeArray(Il2CppObjectBase o, Type elem, BindingFlags bf)
     {
-        if (elem == null || !typeof(Il2CppObjectBase).IsAssignableFrom(elem)) return null;
+        if (o == null || o.Pointer == IntPtr.Zero || elem == null || !typeof(Il2CppObjectBase).IsAssignableFrom(elem)) return null;
         try
         {
             var klass = IL2CPP.il2cpp_object_get_class(o.Pointer);
-            if (IL2CPP.il2cpp_class_get_rank(klass) != 1) return null;
+            if (klass == IntPtr.Zero || IL2CPP.il2cpp_class_get_rank(klass) != 1) return null;
             var elementClass = IL2CPP.il2cpp_class_get_element_class(klass);
             if (elementClass == IntPtr.Zero || IL2CPP.il2cpp_class_is_valuetype(elementClass)) return null;
 
@@ -217,8 +217,10 @@ public static class Interop
                 var arr = RealObj(toArr.Invoke(o, null));
                 if (arr != null && !ReferenceEquals(arr, o))
                 {
-                    var sub = IndexedRead(arr, BF) ?? (EnumerateList(arr).Count > 0 ? EnumerateList(arr) : null);
+                    var sub = IndexedRead(arr, BF);
                     if (sub != null) return sub;
+                    var sub2 = EnumerateList(arr);
+                    if (sub2.Count > 0) return sub2;
                 }
             }
             catch { }
@@ -275,6 +277,7 @@ public static class Interop
     public static object RealObj(object o)
     {
         if (o is not Il2CppObjectBase ob) return o;
+        if (ob.Pointer == IntPtr.Zero) return o;
         try
         {
             var t = RealType(o);
@@ -295,7 +298,9 @@ public static class Interop
     }
     public static string NativeClassName(IntPtr ptr)
     {
+        if (ptr == IntPtr.Zero) return null;
         var klass = IL2CPP.il2cpp_object_get_class(ptr);
+        if (klass == IntPtr.Zero) return null;
         var name = Marshal.PtrToStringAnsi(IL2CPP.il2cpp_class_get_name(klass));
         var ns = Marshal.PtrToStringAnsi(IL2CPP.il2cpp_class_get_namespace(klass));
         return string.IsNullOrEmpty(ns) ? name : ns + "." + name;
@@ -305,7 +310,7 @@ public static class Interop
         if (o == null) return null;
         try
         {
-            if (o is Il2CppObjectBase ob)
+            if (o is Il2CppObjectBase ob && ob.Pointer != IntPtr.Zero)
             {
                 var full = NativeClassName(ob.Pointer);
                 if (!string.IsNullOrEmpty(full))
@@ -395,6 +400,7 @@ public static class Interop
     }
     public static object Invoke(object instance, string method, params object[] args)
     {
+        if (instance == null) return null;
         try
         {
             var obj = RealObj(instance);
@@ -404,7 +410,7 @@ public static class Interop
             var m = cands.FirstOrDefault(x => x.GetParameters().Length == args.Length) ?? cands[0];
             return m.Invoke(obj, args);
         }
-        catch (Exception e) { PluginLog.LogError($"{method} failed: {e.Message}"); return null; }
+        catch (Exception e) { PluginLog.LogError($"{method} failed: {(e.InnerException ?? e).Message}"); return null; }
     }
 
     /// <summary>Invoke an instance method, returning the exception message instead of swallowing it.</summary>
@@ -422,7 +428,7 @@ public static class Interop
             result = m.Invoke(obj, args);
             return true;
         }
-        catch (Exception e) { error = e.Message; return false; }
+        catch (Exception e) { error = (e.InnerException ?? e).Message; return false; }
     }
 
     /// <summary>Invoke a static method, returning the exception message instead of swallowing it.</summary>
@@ -439,6 +445,6 @@ public static class Interop
             result = m.Invoke(null, args);
             return true;
         }
-        catch (Exception e) { error = e.Message; return false; }
+        catch (Exception e) { error = (e.InnerException ?? e).Message; return false; }
     }
 }

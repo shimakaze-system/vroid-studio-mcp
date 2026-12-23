@@ -20,11 +20,44 @@ public static class DialogTrace
 {
     private static readonly string _path = Path.Combine(BepInEx.Paths.GameRootPath, "dialog_trace.log");
     private static readonly object _lock = new();
+    private static readonly Queue<Dictionary<string, object>> _recent = new();
+    private const int MaxRecent = 10;
     private static int _seq;
+
+    public static List<object> Recent()
+    {
+        lock (_lock) return new List<object>(_recent);
+    }
+
+    public static void ClearRecent()
+    {
+        lock (_lock) _recent.Clear();
+    }
+
+    private static void RecordRecent(int seq, string kind, string type, string title, string info, string cmd, double secs)
+    {
+        if (kind != "SHOW") return;
+        var entry = new Dictionary<string, object>
+        {
+            ["seq"] = seq,
+            ["time"] = DateTime.UtcNow.ToString("O"),
+            ["type"] = type,
+            ["title"] = title,
+            ["info"] = info,
+            ["in_flight"] = cmd,
+            ["in_flight_seconds"] = Math.Round(secs, 1),
+        };
+        lock (_lock)
+        {
+            _recent.Enqueue(entry);
+            while (_recent.Count > MaxRecent) _recent.Dequeue();
+        }
+    }
 
     private static void Write(string kind, object dialog, string extra)
     {
-        if (!ServerSettings.DialogTrace) return;
+        bool fileTrace = ServerSettings.DialogTrace;
+        if (!fileTrace && kind != "SHOW") return;
         try
         {
             var n = Interlocked.Increment(ref _seq);
@@ -32,10 +65,12 @@ public static class DialogTrace
             var title = dialog == null ? null : Get(dialog, "Title") as string;
             var info = dialog == null ? null : Get(dialog, "InfoText") as string;
             CommandDispatcher.TryGetInFlight(out var cmd, out var secs);
+            RecordRecent(n, kind, type, title, info, cmd, secs);
+            if (!fileTrace) return;
             var line =
                 $"{DateTime.UtcNow:O}\t#{n}\t{kind}\t{type}\t" +
                 $"title='{title}'\tinfo='{info}'\tin_flight='{cmd}'({secs:F1}s)\t" +
-                $"awaitingLoad={_awaitingLoadError} inEdit={_inEdit}]{extra}";
+                $"awaitingLoad={_awaitingLoadError} inEdit={_inEdit}{extra}";
             lock (_lock) File.AppendAllText(_path, line + "\n");
             PluginLog.LogDebug(">>> DIALOG " + line);
         }

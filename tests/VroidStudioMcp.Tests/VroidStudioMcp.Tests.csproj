@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\plugin\VroidStudioMcp\MiniJson.cs" Link="Src\MiniJson.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Commands\ArgParse.cs" Link="Src\ArgParse.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Commands\CoroutineDriver.cs" Link="Src\CoroutineDriver.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Commands\CommandServerParser.cs" Link="Src\CommandServerParser.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\ParamCodecCore.cs" Link="Src\ParamCodecCore.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\CaptureViewsParser.cs" Link="Src\CaptureViewsParser.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\Editor\VrmExportOptions.cs" Link="Src\VrmExportOptions.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpSchemas.cs" Link="Src\McpSchemas.cs" />
+    <Compile Include="..\..\plugin\VroidStudioMcp\MCP\McpProtocol.cs" Link="Src\McpProtocol.cs" />
+  </ItemGroup>
+</Project>

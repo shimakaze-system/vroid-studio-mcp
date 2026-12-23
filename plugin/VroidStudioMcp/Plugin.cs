@@ -21,9 +21,10 @@ using static VroidStudioMcp.Hooks;
 
 namespace VroidStudioMcp;
 
-[BepInPlugin("com.kokokoshka.vroidstudiomcp", "VRoid Studio MCP", "1.1.0")]
+[BepInPlugin("com.kokokoshka.vroidstudiomcp", "VRoid Studio MCP", Version)]
 public class Plugin : BasePlugin
 {
+    public const string Version = "1.2.0";
     internal static Harmony Harmony;
     private static bool _tickSeen;
     private static int _lastTickFrame = -1;
@@ -33,12 +34,13 @@ public class Plugin : BasePlugin
         var loadSw = System.Diagnostics.Stopwatch.StartNew();
         PluginLog.Source = BepInEx.Logging.Logger.CreateLogSource("VroidStudioMcp");
         PluginLog.DebugEnabled = (Logger.ListenedLogLevels & LogLevel.Debug) != 0;
+        CoroutineDriver.ErrorLogger = PluginLog.LogError;
         InteropLogFilter.Install();
         // Settings are loaded before patching so the runtime flags are available to the patches.
         ServerSettings.Load();
         PresetLabels.Reload();
         PluginLog.LogInfo($"labels: {PresetLabels.Count} from {PresetLabels.Files.Count} file(s) in {PresetLabels.Dir}");
-        PluginLog.LogInfo("VroidStudioMcp v1.1.0 loading...");
+        PluginLog.LogInfo($"VroidStudioMcp v{Version} loading...");
         Harmony = new Harmony("com.kokokoshka.vroidstudiomcp");
         MessagesI18n.Install();
         RenderQuality.Install();
@@ -51,6 +53,16 @@ public class Plugin : BasePlugin
             if (Hooks.IsValueSetter(method))
                 PatchByTypeName(type, method, prefix, prefix: true);
         }
+
+        // Track VRMExportScreen.ViewModel activation so export_vrm can cleanly pop back to the editor.
+        PatchByTypeName(
+            "VRoid.Studio.VRMExportScreen.ViewModel",
+            "OnScreenActivate",
+            new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnVrmExportActivate), BindingFlags.Public | BindingFlags.Static)));
+        PatchByTypeName(
+            "VRoid.Studio.VRMExportScreen.ViewModel",
+            "OnScreenDeactivate",
+            new HarmonyMethod(typeof(VroidState).GetMethod(nameof(OnVrmExportDeactivate), BindingFlags.Public | BindingFlags.Static)));
 
         // refresh markers: UpdateValue() callers are engine refreshes, not user edits
         var refBegin = new HarmonyMethod(typeof(Hooks).GetMethod(nameof(OnRefreshBegin), BindingFlags.Public | BindingFlags.Static));
@@ -74,7 +86,7 @@ public class Plugin : BasePlugin
         // The import flow ends with an ImportCustomItemDialogViewModel ("Imported successfully" /
         // Wear now / Wear later). The import command supplies both the file and the wear answer, so
         // the plugin answers that dialog before it is displayed (never a modal window).
-        PatchByTypeName(
+        PatchAllByName(
             "VRoid.Studio.Dialog.ViewModel.DialogProviderViewModel",
             "Show",
             new HarmonyMethod(typeof(CustomItems).GetMethod(nameof(CustomItems.OnDialogShow), BindingFlags.Public | BindingFlags.Static)),
@@ -210,28 +222,32 @@ public class Plugin : BasePlugin
 
     public static void OnEditorTick() => OnTick();
 
-    public static void ForceRunInBackground() => UnityEngine.Application.runInBackground = true;
+    public static void ForceRunInBackground()
+    {
+        try { UnityEngine.Application.runInBackground = true; }
+        catch { }
+    }
 
     public static void OnTick()
     {
-        // Several Update hooks feed this (EventSystem, screen controllers, the injected ticker), so
-        // guard against advancing the command coroutine more than once per frame. Stepping the driver
-        // (or accumulating Pause time) several times per frame would otherwise speed waits up and
-        // re-run per-frame work.
-        int frame = UnityEngine.Time.frameCount;
-        if (frame == _lastTickFrame) return;
-        _lastTickFrame = frame;
-        // The app forcibly disables runInBackground (RunInBackgroundUtil), so an unfocused window
-        // pauses the player loop and the command queue stops draining. Keep ticking in the background.
-        // While minimized, WindowBackground switches off vsync so the minimize/restore cannot wedge
-        // the renderer (see Runtime/WindowBackground.cs).
-        WindowBackground.Tick();
-        RenderQuality.Tick();
-        if (!UnityEngine.Application.runInBackground) UnityEngine.Application.runInBackground = true;
-        _refreshDepth = 0;
-        if (!_tickSeen) { _tickSeen = true; PluginLog.LogInfo("main-thread ticker running"); }
         try
         {
+            // Several Update hooks feed this (EventSystem, screen controllers, the injected ticker), so
+            // guard against advancing the command coroutine more than once per frame. Stepping the driver
+            // (or accumulating Pause time) several times per frame would otherwise speed waits up and
+            // re-run per-frame work.
+            int frame = UnityEngine.Time.frameCount;
+            if (frame == _lastTickFrame) return;
+            _lastTickFrame = frame;
+            // The app forcibly disables runInBackground (RunInBackgroundUtil), so an unfocused window
+            // pauses the player loop and the command queue stops draining. Keep ticking in the background.
+            // While minimized, WindowBackground switches off vsync so the minimize/restore cannot wedge
+            // the renderer (see Runtime/WindowBackground.cs).
+            WindowBackground.Tick();
+            RenderQuality.Tick();
+            if (!UnityEngine.Application.runInBackground) UnityEngine.Application.runInBackground = true;
+            _refreshDepth = 0;
+            if (!_tickSeen) { _tickSeen = true; PluginLog.LogInfo("main-thread ticker running"); }
             CommandServer.Tick();
             Catalog.Tick();
             SettingsUi.Tick();

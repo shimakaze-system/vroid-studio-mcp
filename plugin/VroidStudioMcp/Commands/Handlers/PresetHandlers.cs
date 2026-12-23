@@ -243,6 +243,11 @@ public static class PresetHandlers
         if (source != "all" && source != "presets" && source != "custom")
         { ctx.Error = "source must be all|presets|custom"; yield break; }
         yield return CommandUtil.EnterSection(section);
+        if (section == "FaceEditor" && Expressions.IsActive())
+        {
+            Expressions.ExitMode();
+            yield return CommandUtil.Settle(0.4f);
+        }
         var selector = Categories.FindSelectorByShort(section + ".PresetsSelectorViewModel");
         var category = Categories.FindTab(selector, tab);
         if (category == null) { ctx.Error = $"no tab '{tab}'{CommandUtil.TabHint(section)}"; yield break; }
@@ -275,15 +280,23 @@ public static class PresetHandlers
         var section = CommandUtil.ResolveSectionArg(ctx, 0, "usage: select_preset <section> <tab> <id> [params]"); var tab = CommandUtil.Arg(ctx, 1); var index = CommandUtil.Arg(ctx, 2);
         if (section == null) yield break;
         if (tab == null || index == null) { ctx.Error = "usage: select_preset <section> <tab> <id> [params]"; yield break; }
-        // Optional 4th arg `true`: return the parameter list alongside the resourceName. Mainly for
-        // Outfit, where the applied item's sliders only exist after selection (saves a re-`enter`).
-        bool withParams = string.Equals(CommandUtil.Arg(ctx, 3), "true", StringComparison.OrdinalIgnoreCase);
+        if (!ArgParse.Int(index, "id", out var i, out var idError, 0))
+        { ctx.Error = $"select_preset: {idError}; use the id from presets()"; yield break; }
+        bool withParams = false;
+        var paramsArg = CommandUtil.Arg(ctx, 3);
+        if (paramsArg != null
+            && !ArgParse.Flag(paramsArg, "params", out withParams, out var paramsErr, ("true", true), ("false", false)))
+        { ctx.Error = $"select_preset: {paramsErr}"; yield break; }
+
         yield return CommandUtil.EnterSection(section);
+        if (section == "FaceEditor" && Expressions.IsActive())
+        {
+            Expressions.ExitMode();
+            yield return CommandUtil.Settle(0.4f);
+        }
         var category = CommandUtil.EnterCategory(section, tab);
         if (category == null) { ctx.Error = $"no tab '{tab}'{CommandUtil.TabHint(section)}"; yield break; }
         yield return CommandUtil.Pause(0.6f);
-        if (!ArgParse.Int(index, "id", out var i, out var idError, 0))
-        { ctx.Error = $"select_preset: {idError}; use the id from presets()"; yield break; }
         var entry = Presets.EntryAt(section + ".PresetsSelectorViewModel", tab, i);
         if (entry == null) { ctx.Error = $"id {i} out of range (from `presets`)"; yield break; }
         // Public result is the applied preset's display name, never the raw resourceName.
@@ -350,6 +363,17 @@ public static class PresetHandlers
         yield return RenderPreviews(ctx, section, tab, indices, mode, strict: true, cmd: "preset_preview_range");
     }
 
+    private static bool TaskReadyWithResult(object task, out object result)
+    {
+        result = null;
+        if (task == null) return false;
+        if (!(Get(task, "IsCompleted") is bool done && done)) return false;
+        if (Get(task, "IsCanceled") is bool canceled && canceled) return false;
+        if (Get(task, "IsFaulted") is bool faulted && faulted) return false;
+        result = Get(task, "Result");
+        return result != null;
+    }
+
     private static IEnumerator RenderPreviews(CommandDispatcher.Context ctx, string section, string tab, List<int> indices, string mode, bool strict, string cmd)
     {
         bool write = mode == "file" || mode == "both";
@@ -376,6 +400,7 @@ public static class PresetHandlers
         yield return CommandUtil.Pause(0.4f);
 
         var items = new List<object>();
+        var images = new List<CommandDispatcher.ImagePayload>();
         Icons.BeginPreviews();
         foreach (var i in wanted)
         {
@@ -390,16 +415,17 @@ public static class PresetHandlers
             byte[] png = null;
             if (e.IsCustom)
             {
-                // Custom presets carry their own thumbnail source (same ITextureSource pattern as the
-                // stock Preview fallback).
                 Icons.Prepare(e.Option);
                 object src = null;
                 yield return CommandUtil.WaitUntil(() => { src = Get(e.Option, "ThumbnailSource"); return src != null; }, 6f);
                 if (src != null)
                 {
                     var task = Invoke(src, "Create");
-                    yield return CommandUtil.WaitUntil(() => Get(task, "IsCompleted") is bool b && b, 5f);
-                    png = Icons.TextureToPng(Get(task, "Result"));
+                    if (task != null)
+                    {
+                        yield return CommandUtil.WaitUntil(() => Get(task, "IsCompleted") is bool b && b, 5f);
+                        if (TaskReadyWithResult(task, out var tex)) png = Icons.TextureToPng(tex);
+                    }
                 }
             }
             else
@@ -407,21 +433,29 @@ public static class PresetHandlers
                 png = Thumbnails.Get(e.ResourceName);
                 if (png == null)
                 {
-                    // Fallback: the preset ViewModel pipeline (non-standard resource names).
                     Icons.Prepare(e.Option);
                     object preview = null;
                     yield return CommandUtil.WaitUntil(() => { preview = Get(e.Option, "Preview"); return preview != null; }, 6f);
                     if (preview != null)
                     {
                         var task = Invoke(preview, "Create");
-                        yield return CommandUtil.WaitUntil(() => Get(task, "IsCompleted") is bool b && b, 5f);
-                        png = Icons.TextureToPng(Get(task, "Result"));
+                        if (task != null)
+                        {
+                            yield return CommandUtil.WaitUntil(() => Get(task, "IsCompleted") is bool b && b, 5f);
+                            if (TaskReadyWithResult(task, out var tex)) png = Icons.TextureToPng(tex);
+                        }
                     }
                 }
             }
             if (png == null) { items.Add(new Dictionary<string, object> { ["index"] = i, ["id"] = i, ["name"] = name, ["kind"] = e.Kind, ["ok"] = false, ["error"] = "preview not available" }); continue; }
 
             Icons.AddPreview(new Icons.PreviewItem { Index = i, Name = name, Png = png });
+            images.Add(new CommandDispatcher.ImagePayload
+            {
+                Bytes = png,
+                MimeType = "image/png",
+                Label = $"[{i}] {name}",
+            });
             string file = null;
             if (write)
             {
@@ -432,6 +466,7 @@ public static class PresetHandlers
             if (b64) item["data"] = Convert.ToBase64String(png);
             items.Add(item);
         }
+        ctx.Images = images;
         ctx.Result = items;
     }
 }

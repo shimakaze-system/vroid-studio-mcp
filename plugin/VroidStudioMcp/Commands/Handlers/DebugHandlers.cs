@@ -92,12 +92,22 @@ public static class DebugHandlers
         };
         try
         {
-            foreach (var line in File.ReadAllLines("/proc/self/status"))
+            if (File.Exists("/proc/self/status"))
             {
-                if (line.StartsWith("VmRSS:", StringComparison.Ordinal))
-                    d["rss_kb"] = int.Parse(line.Substring(6).Trim().Split(' ')[0]);
-                else if (line.StartsWith("VmHWM:", StringComparison.Ordinal))
-                    d["rss_peak_kb"] = int.Parse(line.Substring(6).Trim().Split(' ')[0]);
+                foreach (var line in File.ReadAllLines("/proc/self/status"))
+                {
+                    if (line.StartsWith("VmRSS:", StringComparison.Ordinal))
+                        d["rss_kb"] = int.Parse(line.Substring(6).Trim().Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
+                    else if (line.StartsWith("VmHWM:", StringComparison.Ordinal))
+                        d["rss_peak_kb"] = int.Parse(line.Substring(6).Trim().Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
+                }
+            }
+            else
+            {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                d["rss_kb"] = proc.WorkingSet64 / 1024;
+                d["rss_peak_kb"] = proc.PeakWorkingSet64 / 1024;
+                d["private_kb"] = proc.PrivateMemorySize64 / 1024;
             }
         }
         catch { }

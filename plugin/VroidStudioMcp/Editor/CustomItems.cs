@@ -119,27 +119,35 @@ public static class CustomItems
     /// invokes the dialog's primary action callback so the imported item is applied.</summary>
     public static bool OnDialogShow(object __0)
     {
-        if (!AnswerImportDialog) return true;
-        if (UnityEngine.Time.unscaledTime > _dialogDeadline) { ClearImportDialog(); return true; }
-        var type = TypeName(__0) ?? "";
-        if (!type.EndsWith("ImportCustomItemDialogViewModel", StringComparison.Ordinal)) return true;
-
-        bool wear = AnswerImportWear;
-        ClearImportDialog();
         try
         {
-            if (wear)
+            if (!AnswerImportDialog) return true;
+            if (UnityEngine.Time.unscaledTime > _dialogDeadline) { ClearImportDialog(); return true; }
+            var type = TypeName(__0) ?? "";
+            if (!type.EndsWith("ImportCustomItemDialogViewModel", StringComparison.Ordinal)) return true;
+
+            bool wear = AnswerImportWear;
+            ClearImportDialog();
+            try
             {
-                var actions = Enumerate(Get(__0, "DialogActions")).ToList();
-                var primary = actions.FirstOrDefault(a => SafeInt(Get(a, "ButtonType")) == 0)
-                           ?? actions.FirstOrDefault();
-                if (primary != null) Invoke(primary, "InvokeCallback");
+                if (wear)
+                {
+                    var actions = Enumerate(Get(__0, "DialogActions")).ToList();
+                    var primary = actions.FirstOrDefault(a => SafeInt(Get(a, "ButtonType")) == 0)
+                               ?? actions.FirstOrDefault();
+                    if (primary != null) Invoke(primary, "InvokeCallback");
+                }
             }
+            catch (Exception e) { PluginLog.LogError($"import dialog: {e.Message}"); }
+            PluginLog.LogDebug($"import: answered the 'Imported successfully' dialog immediately " +
+                                 $"({(wear ? "Wear now" : "Wear later")})");
+            return false;
         }
-        catch (Exception e) { PluginLog.LogError($"import dialog: {e.Message}"); }
-        PluginLog.LogDebug($"import: answered the 'Imported successfully' dialog immediately " +
-                             $"({(wear ? "Wear now" : "Wear later")})");
-        return false;
+        catch (Exception e)
+        {
+            PluginLog.LogError($"import dialog prefix: {e.Message}");
+            return true;
+        }
     }
 
     private static int SafeInt(object o)

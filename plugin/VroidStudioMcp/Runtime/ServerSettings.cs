@@ -52,7 +52,8 @@ public static class ServerSettings
     internal static void SetEnabled(bool value) { Enabled = value; Apply(); }
     // Runtime MSAA switch (dev command). New RenderTextures use the new sample count; the engine
     // recreates the preview RT on retarget/resize, so the change lands without a restart.
-    internal static void SetMsaaSamples(int value) { MsaaSamples = Math.Clamp(value, 0, 8); Save(); }
+    internal static bool IsValidMsaa(int value) => value is 0 or 1 or 2 or 4 or 8;
+    internal static void SetMsaaSamples(int value) { MsaaSamples = IsValidMsaa(value) ? value : 0; Save(); }
     internal static void SetRenderScale(float value) { RenderScale = Math.Clamp(value, 1f, 4f); Save(); }
     internal static bool SetTcpAddress(string value)
     {
@@ -92,7 +93,7 @@ public static class ServerSettings
                 DialogTrace = dtr.GetBoolean();
             if (root.TryGetProperty("max_batch_ops", out var mb) && mb.ValueKind == JsonValueKind.Number && mb.TryGetInt32(out var mbi) && mbi >= 0)
                 MaxBatchOps = mbi;
-            if (root.TryGetProperty("msaa_samples", out var ms) && ms.ValueKind == JsonValueKind.Number && ms.TryGetInt32(out var msi) && msi >= 0 && msi <= 8)
+            if (root.TryGetProperty("msaa_samples", out var ms) && ms.ValueKind == JsonValueKind.Number && ms.TryGetInt32(out var msi) && IsValidMsaa(msi))
                 MsaaSamples = msi;
             if (root.TryGetProperty("aniso_filtering", out var an) && (an.ValueKind == JsonValueKind.True || an.ValueKind == JsonValueKind.False))
                 AnisoFiltering = an.GetBoolean();
@@ -109,6 +110,8 @@ public static class ServerSettings
     {
         try
         {
+            var dir = Path.GetDirectoryName(FilePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var json = "{\n" +
                        $"  \"enabled\": {(Enabled ? "true" : "false")},\n" +
                        $"  \"tcp\": {JsonSerializer.Serialize(TcpAddress)},\n" +
@@ -127,7 +130,7 @@ public static class ServerSettings
         catch (Exception e) { PluginLog.LogError($"servers config save failed: {e.Message}"); }
     }
 
-    /// <summary>Validate "host:port". Host may be an IPv4 address or a DNS name.</summary>
+    /// <summary>Validate "host:port". Host may be an IP address, DNS name, "*" or "+".</summary>
     public static bool TryParse(string value, out string host, out int port)
     {
         host = null; port = 0;
@@ -138,9 +141,12 @@ public static class ServerSettings
         host = s.Substring(0, colon).Trim();
         var portStr = s.Substring(colon + 1).Trim();
         if (host.Length == 0) return false;
-        bool validHost = IPAddress.TryParse(host, out _) || Uri.CheckHostName(host) != UriHostNameType.Unknown;
+        bool validHost = host is "*" or "+"
+            || IPAddress.TryParse(host, out _)
+            || Uri.CheckHostName(host) != UriHostNameType.Unknown;
         if (!validHost) return false;
-        if (!int.TryParse(portStr, out port) || port < 1 || port > 65535) return false;
+        if (!int.TryParse(portStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out port)
+            || port < 1 || port > 65535) return false;
         return true;
     }
 

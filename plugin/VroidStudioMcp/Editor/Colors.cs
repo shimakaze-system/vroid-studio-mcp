@@ -40,6 +40,12 @@ public static class Colors
     internal static readonly List<ColorEntry> Entries = new();
     internal static object _colorHairVm;
 
+    internal static void ResetSession()
+    {
+        Entries.Clear();
+        _colorHairVm = null;
+    }
+
     /// <summary>(Re)build the flat color-parameter registry from all captured ColorSelection VMs.
     /// When several generations of the same colour exist (model reloads), the newest is kept.</summary>
     public static void RefreshRegistry()
