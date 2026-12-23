@@ -54,8 +54,8 @@ public static class RenderHandlers
     public static IEnumerator Msaa(CommandDispatcher.Context ctx)
     {
         var a = CommandUtil.Arg(ctx, 0);
-        if (!ArgParse.Int(a, "msaa_samples", out var n, out var error, 0, 8))
-        { ctx.Error = $"rendermaasa: {error}"; return CommandUtil.Done(); }
+        if (!ArgParse.Int(a, "msaa_samples", out var n, out var error, 0, 8) || !ServerSettings.IsValidMsaa(n))
+        { ctx.Error = $"rendermaasa: {(error ?? $"'msaa_samples' must be one of 0|1|2|4|8 (got '{n}')")}"; return CommandUtil.Done(); }
         ServerSettings.SetMsaaSamples(n);
         ctx.Result = new Dictionary<string, object>
         {

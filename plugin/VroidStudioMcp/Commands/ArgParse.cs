@@ -31,7 +31,7 @@ public static class ArgParse
                              float min = float.MinValue, float max = float.MaxValue)
     {
         error = null;
-        if (ParamCodec.TryParseFinite(text, out value) && value >= min && value <= max)
+        if (ParamCodecCore.TryParseFinite(text, out value) && value >= min && value <= max)
             return true;
         var range = min == float.MinValue && max == float.MaxValue ? ""
                   : min == float.MinValue ? $" <= {max}"

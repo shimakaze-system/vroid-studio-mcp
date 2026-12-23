@@ -258,6 +258,18 @@ public static class Hooks
                 PluginLog.LogDebug(">>> BACK TO MODEL SELECT");
                 return;
             }
+            // history status updates (sender is VRoidCore.Editing.Context)
+            if (method == "OnHistoryStatusUpdated")
+            {
+                var ctx = First(__args);
+                if (ctx != null)
+                {
+                    if (Get(ctx, "CanUndo") is bool cu) _canUndo = cu;
+                    if (Get(ctx, "CanRedo") is bool cr) _canRedo = cr;
+                    _historyKnown = true;
+                }
+                return;
+            }
             // engine edit/command path (this is where combined-parameter edits actually happen)
             if (method == "ExecuteSyncCommand")
             {
@@ -295,9 +307,13 @@ public static class Hooks
     }
     public static void OnMainViewModel(object __instance)
     {
-        if (__instance == null) return;
-        _mainViewModel = __instance;
-        PluginLog.LogDebug($"MainViewModel captured: {TypeName(__instance)}");
+        try
+        {
+            if (__instance == null) return;
+            _mainViewModel = __instance;
+            PluginLog.LogDebug($"MainViewModel captured: {TypeName(__instance)}");
+        }
+        catch { }
     }
     public static string CurrentValue(object instance)
     {
@@ -333,13 +349,17 @@ public static class Hooks
         }
         catch { }
     }
-    public static void OnRefreshEnd() { if (_refreshDepth > 0) _refreshDepth--; }
-    public static void OnCameraPosition(object __instance) { if (__instance != null) _cameraPosition = __instance; }
+    public static void OnRefreshEnd() { try { if (_refreshDepth > 0) _refreshDepth--; } catch { } }
+    public static void OnCameraPosition(object __instance) { try { if (__instance != null) _cameraPosition = __instance; } catch { } }
     public static void OnCameraController(object __instance)
     {
-        if (__instance == null) return;
-        if (_cameraController == null) PluginLog.LogDebug($"camera controller captured: {TypeName(__instance)}");
-        _cameraController = __instance;
+        try
+        {
+            if (__instance == null) return;
+            if (_cameraController == null) PluginLog.LogDebug($"camera controller captured: {TypeName(__instance)}");
+            _cameraController = __instance;
+        }
+        catch { }
     }
     public static void OnColorSel(object __instance, object[] __args)
     {
@@ -361,12 +381,17 @@ public static class Hooks
     }
     public static void OnColorSelCtor(object __instance)
     {
-        ColorRegistry.Register(__instance);
-        if ((TypeName(__instance) ?? "").EndsWith("HairEditor.ViewModel")) _colorHairVm = __instance;
+        try
+        {
+            ColorRegistry.Register(__instance);
+            if ((TypeName(__instance) ?? "").EndsWith("HairEditor.ViewModel")) _colorHairVm = __instance;
+        }
+        catch { }
     }
     public static void OnParamCtor(object __instance)
     {
-        Catalog.RegisterParam(__instance);
+        try { Catalog.RegisterParam(__instance); }
+        catch { }
     }
     public static void PatchDerivedCtors(string baseTypeName, HarmonyMethod postfix)
     {

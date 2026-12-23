@@ -47,14 +47,20 @@ public static class Icons
             if (rt != null)
             {
                 var prev = UnityEngine.RenderTexture.active;
-                UnityEngine.RenderTexture.active = rt;
-                var t = new UnityEngine.Texture2D(rt.width, rt.height, UnityEngine.TextureFormat.ARGB32, false);
-                t.ReadPixels(new UnityEngine.Rect(0, 0, rt.width, rt.height), 0, 0);
-                t.Apply();
-                var png = UnityEngine.ImageConversion.EncodeToPNG(t);
-                UnityEngine.RenderTexture.active = prev;
-                UnityEngine.Object.Destroy(t);
-                return png;
+                UnityEngine.Texture2D t = null;
+                try
+                {
+                    UnityEngine.RenderTexture.active = rt;
+                    t = new UnityEngine.Texture2D(rt.width, rt.height, UnityEngine.TextureFormat.ARGB32, false);
+                    t.ReadPixels(new UnityEngine.Rect(0, 0, rt.width, rt.height), 0, 0);
+                    t.Apply();
+                    return UnityEngine.ImageConversion.EncodeToPNG(t);
+                }
+                finally
+                {
+                    UnityEngine.RenderTexture.active = prev;
+                    if (t != null) UnityEngine.Object.Destroy(t);
+                }
             }
         }
         catch (Exception e) { PluginLog.LogError($"icon convert failed: {e.Message}"); }

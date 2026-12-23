@@ -96,41 +96,46 @@ public static class CustomItemHandlers
 
         // The engine follows a successful import with the "Imported successfully" modal. Answer it
         // immediately: the Show prefix consumes these flags and never lets the window appear.
-        CustomItems.ArmImportDialog(wear);
-        if (!CustomItems.TryBeginImport(presetNode, path, out var task, out var engineErrors, out var beginError))
-        {
-            CustomItems.ClearImportDialog();
-            ctx.Error = $"import_custom_preset: {beginError}";
-            yield break;
-        }
-
-        yield return WaitTask(task, 30f);
-        var taskError = TaskError(task);
-        if (engineErrors.Count > 0 || taskError != null)
-        {
-            CustomItems.ClearImportDialog();
-            ctx.Error = $"import_custom_preset: {(taskError ?? EngineErrors(engineErrors))}";
-            yield break;
-        }
-
-        // ImportCustomItem calls CustomItemRegistry.Save (file written) and that Save notifies the
-        // Custom tab listeners; both signals advance before the import task completes.
-        yield return CommandUtil.WaitUntil(
-            () => CustomItemSignals.SaveVersion > saveBefore && CustomItemSignals.NotifyVersion > notifyBefore, 20f);
-
         Presets.Entry added = null;
-        yield return CommandUtil.WaitUntil(() =>
+        CustomItems.ArmImportDialog(wear);
+        try
         {
-            added = CustomItems.NewEntry(selectorShort, tab, before);
-            return added != null;
-        }, 5f);
-        if (added == null)
+            if (wear) Signals.Arm();
+            if (!CustomItems.TryBeginImport(presetNode, path, out var task, out var engineErrors, out var beginError))
+            {
+                ctx.Error = $"import_custom_preset: {beginError}";
+                yield break;
+            }
+
+            yield return WaitTask(task, 30f);
+            var taskError = TaskError(task);
+            if (engineErrors.Count > 0 || taskError != null)
+            {
+                ctx.Error = $"import_custom_preset: {(taskError ?? EngineErrors(engineErrors))}";
+                yield break;
+            }
+
+            // ImportCustomItem calls CustomItemRegistry.Save (file written) and that Save notifies the
+            // Custom tab listeners; both signals advance before the import task completes.
+            yield return CommandUtil.WaitUntil(
+                () => CustomItemSignals.SaveVersion > saveBefore && CustomItemSignals.NotifyVersion > notifyBefore, 20f);
+
+            yield return CommandUtil.WaitUntil(() =>
+            {
+                added = CustomItems.NewEntry(selectorShort, tab, before);
+                return added != null;
+            }, 5f);
+            if (added == null)
+            {
+                ctx.Error = "import_custom_preset: the item was imported but no new Custom-tab entry appeared";
+                yield break;
+            }
+        }
+        finally
         {
             CustomItems.ClearImportDialog();
-            ctx.Error = "import_custom_preset: the item was imported but no new Custom-tab entry appeared";
-            yield break;
         }
-        CustomItems.ClearImportDialog();
+        if (wear) yield return CommandUtil.Settle(1.0f);
 
         int rawIndex = -1;
         string oldFile = added.File;

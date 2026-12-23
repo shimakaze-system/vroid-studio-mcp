@@ -34,7 +34,11 @@ public static class Signals
         // the timeout" instead of silently not waiting.
         if (!_armed) { _baseline = Version; _t0 = DateTime.UtcNow; _seen = false; _armed = true; }
         if (!_seen && Version != _baseline) _seen = true;
-        if (_seen) return true;
-        return (DateTime.UtcNow - _t0).TotalSeconds >= timeoutSeconds;
+        if (_seen || (DateTime.UtcNow - _t0).TotalSeconds >= timeoutSeconds)
+        {
+            _armed = false;
+            return true;
+        }
+        return false;
     }
 }

@@ -16,6 +16,11 @@ public static class VroidState
     private static object _mainActionHandler;
     internal static object _loadErrorDialog;
     internal static object _loadErrorProvider;
+    internal static object _vrmExportVm;
+    internal static object _modelUpdater;
+    internal static volatile bool _canUndo;
+    internal static volatile bool _canRedo;
+    internal static volatile bool _historyKnown;
     // True only while open/create waits for the model: dialog capture is gated on it so unrelated
     // dialogs (tutorial, settings, ...) are never mistaken for a load error.
     internal static volatile bool _awaitingLoadError;
@@ -38,7 +43,24 @@ public static class VroidState
         return _mainActionHandler;
     }
 
-    public static void OnMainActionHandler(object __instance) { if (__instance != null) _mainActionHandler = __instance; }
+    public static void OnMainActionHandler(object __instance)
+    {
+        try { if (__instance != null) _mainActionHandler = __instance; }
+        catch { }
+    }
+
+    public static void OnVrmExportActivate(object __instance)
+    {
+        try { if (__instance != null) _vrmExportVm = __instance; }
+        catch { }
+    }
+
+    public static void OnVrmExportDeactivate(object __instance)
+    {
+        try { if (ReferenceEquals(_vrmExportVm, __instance) || __instance == null) _vrmExportVm = null; }
+        catch { }
+    }
+
     public static void OnLoadErrorDialog(object __instance)
     {
         try
@@ -49,17 +71,15 @@ public static class VroidState
         catch { }
     }
 
-    // Funnel for every dialog the engine shows (DialogProviderViewModel.Show). The failed-load
-    // dialog is not the generic ErrorDialogViewModel, so capture whatever the provider is handed and
-    // remember the provider so it can be dismissed. Only while a load is in flight.
-    public static void OnDialogShown(object __instance, object[] __args)
+    // Funnel for every dialog the engine shows (DialogProviderViewModel.Show). Skip intercepted dialogs
+    // (__runOriginal == false, e.g. import dialog answered by CustomItems.OnDialogShow).
+    public static void OnDialogShown(object __instance, object[] __args, bool __runOriginal)
     {
-        // Trace EVERY modal dialog (dialog_trace devtool) - a dialog shown during an in-flight command
-        // is one the plugin did not intercept and will block until a human answers.
-        var dialog = First(__args);
-        DialogTrace.OnShow(dialog);
         try
         {
+            if (!__runOriginal) return;
+            var dialog = First(__args);
+            DialogTrace.OnShow(dialog);
             if (__instance == null || !_awaitingLoadError) return;
             _loadErrorProvider = __instance;
             _loadErrorDialog = dialog;
@@ -76,14 +96,23 @@ public static class VroidState
         _loadErrorDialog = null;
         _loadErrorProvider = null;
     }
-    public static void OnModelUpdate(object __instance) { _modelReady = true; }
+    public static void OnModelUpdate(object __instance)
+    {
+        try { _modelReady = true; }
+        catch { }
+    }
 
     // Postfix on VRoidCoreModelUpdater.set_IsUpdatingModel(bool). Harmony binds by name,
     // so the parameter must be named after the original (`value`), not `updating`.
-    public static void OnIsUpdating(bool value)
+    public static void OnIsUpdating(object __instance, bool value)
     {
-        if (value) { _modelUpdating = true; _modelReady = false; }
-        else if (_modelUpdating) { _modelUpdating = false; _modelReady = true; Signals.ModelRebuilt(); }
+        try
+        {
+            if (__instance != null) _modelUpdater = __instance;
+            if (value) { _modelUpdating = true; _modelReady = false; }
+            else if (_modelUpdating) { _modelUpdating = false; _modelReady = true; Signals.ModelRebuilt(); }
+        }
+        catch { }
     }
 
     // Session transitions live here so the readiness flags are not written from other layers.
@@ -95,10 +124,17 @@ public static class VroidState
     {
         _inEdit = false; _modelReady = false; _modelUpdating = false;
         _editRootVm = null;
+        _vrmExportVm = null;
+        _modelUpdater = null;
+        _canUndo = false;
+        _canRedo = false;
+        _historyKnown = false;
         _lastSavePath = null;
         _loadErrorDialog = null;
         _loadErrorProvider = null;
         _awaitingLoadError = false;
+        Colors.ResetSession();
+        CameraApi.ResetSession();
     }
     internal static void MarkModelLoading() { _modelReady = false; _modelUpdating = false; }
 }

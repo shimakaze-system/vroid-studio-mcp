@@ -68,9 +68,12 @@ class Harness:
         self._id += 1
         return self._id
 
-    def mcp_raw(self, payload, timeout=None):
+    def mcp_raw(self, payload, timeout=None, extra_headers=None):
         body = payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
-        req = urllib.request.Request(self.mcp, data=body, headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if extra_headers:
+            headers.update(extra_headers)
+        req = urllib.request.Request(self.mcp, data=body, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
                 return r.status, r.read()
@@ -157,6 +160,8 @@ class Harness:
         status, doc = self.mcp_rpc("initialize", {"protocolVersion": "2025-06-18"})
         self.check("initialize.200", status == 200)
         self.check("initialize.server", doc and doc["result"]["serverInfo"]["name"] == "vroid-studio-mcp")
+        self.check("initialize.server-version", doc and doc["result"]["serverInfo"].get("version") == "1.2.0",
+                   doc and doc["result"]["serverInfo"].get("version"))
         self.check("initialize.version", doc and doc["result"]["protocolVersion"] == "2025-06-18")
 
         status, doc = self.mcp_rpc("initialize", {"protocolVersion": "1999-01-01"})
@@ -165,9 +170,41 @@ class Harness:
                    doc and doc["result"]["protocolVersion"])
 
         status, doc = self.mcp_rpc("tools/list", {})
-        names = [t["name"] for t in doc["result"]["tools"]] if doc else []
-        for need in ("state", "sections", "open", "enter", "set_param", "screenshot", "exit", "batch", "help", "status"):
+        tools_list = doc["result"]["tools"] if doc and "result" in doc else []
+        names = [t["name"] for t in tools_list]
+        for need in (
+            "state", "sections", "open", "enter", "set_param", "set_params",
+            "undo", "redo", "bones",
+            "expressions", "enter_expression", "set_expression_param", "set_expression_params", "exit_expression",
+            "screenshot", "capture_views", "export_vrm", "exit", "batch", "help", "status",
+        ):
             self.check(f"tools-list.{need}", need in names)
+        ann_keys = {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
+        self.check("tools-list.annotations",
+                   bool(tools_list) and all(ann_keys.issubset((t.get("annotations") or {}).keys()) for t in tools_list))
+
+        # omitted arguments on zero-arg tool
+        status, doc = self.mcp_rpc("tools/call", {"name": "state"})
+        self.check("state.omitted-arguments",
+                   status == 200 and doc and not doc.get("result", {}).get("isError", True),
+                   f"HTTP {status}")
+
+        # cross-origin Origin header must be blocked with 403
+        status, _raw = self.mcp_raw(
+            '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+            extra_headers={"Origin": "https://evil.example"},
+        )
+        self.check("origin.cross-origin-403", status == 403, f"HTTP {status}")
+
+        # batch stop_on_error halts on first failure and emits [stopped]
+        status, doc = self.mcp_rpc("tools/call", {"name": "batch", "arguments": {
+            "stop_on_error": True,
+            "operations": [{"method": "nope"}, {"method": "ping"}],
+        }})
+        bcontent = doc["result"]["content"] if doc and "result" in doc else []
+        self.check("batch.stop-on-error",
+                   status == 200 and any("[stopped]" in b.get("text", "") for b in bcontent if b.get("type") == "text"),
+                   f"HTTP {status} {bcontent[:2]!r}")
 
         # status is answered out of the main-thread queue and reports queue depth
         try:
@@ -588,6 +625,139 @@ class Harness:
         self.check("misuse.batch.named-ok", (not err) and '"ok":true' in (text or "").replace(" ", ""), (text or "")[:110])
         self.tcp_line("main_menu")
 
+    def suite_history(self):
+        print("[history] undo/redo + state flags")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        path = "Face/Face Sets/Eye Size X"
+        data = json.loads(self.tool_ok("enter", {"section": "Face", "category": "Face Sets", "view": "keep"}))
+        orig = next((p["value"] for p in data["parameters"] if p["path"] == path), None)
+        target = "0.9" if orig is None or abs(float(orig) - 0.9) > 0.1 else "0.2"
+        self.tool_ok("set_param", {"section": "Face", "category": "Face Sets", "index": path, "value": target})
+        st = json.loads(self.tool_ok("state"))
+        self.check("state.can-undo", "can_undo" in st and "can_redo" in st and st["can_undo"] is True, st)
+        u = json.loads(self.tool_ok("undo", {"steps": 1}))
+        self.check("undo.applied", u.get("applied") == 1 and u.get("can_redo") is True, u)
+        r = json.loads(self.tool_ok("redo", {"steps": 1}))
+        self.check("redo.applied", r.get("applied") == 1, r)
+        if orig is not None:
+            self.tool_ok("set_param", {"section": "Face", "category": "Face Sets", "index": path, "value": str(orig)})
+
+    def suite_skeleton(self):
+        print("[skeleton] bones + height_cm")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        st = json.loads(self.tool_ok("state"))
+        self.check("state.height-cm", isinstance(st.get("height_cm"), (int, float)) and st["height_cm"] > 0, st.get("height_cm"))
+        core = json.loads(self.tool_ok("bones", {"scope": "core"}))
+        self.check("bones.core", core.get("scope") == "core" and core.get("height_cm", 0) > 0 and "Hips" in core.get("bones", {}),
+                   core.get("height_cm"))
+        allb = json.loads(self.tool_ok("bones", {"scope": "all"}))
+        self.check("bones.all", allb.get("scope") == "all" and len(allb.get("bones", {})) >= len(core.get("bones", {})),
+                   len(allb.get("bones", {})))
+
+    def suite_expressions(self):
+        print("[expressions] Expression Editor lifecycle + auto-exit")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        exps = json.loads(self.tool_ok("expressions"))
+        slots = exps.get("expressions", [])
+        self.check("expressions.list", len(slots) > 0, len(slots))
+        if not slots:
+            return
+        slot_name = slots[0]["name"]
+        entered = json.loads(self.tool_ok("enter_expression", {"expression": slot_name, "view": "keep"}))
+        params = entered.get("parameters", [])
+        self.check("expressions.enter", entered.get("expression") == slot_name and len(params) > 0, len(params))
+        if params:
+            p0 = params[0]
+            orig = p0["value"]
+            target = p0.get("max", 1.0)
+            res = json.loads(self.tool_ok("set_expression_param", {"expression": slot_name, "param": p0["path"], "value": target}))
+            self.check("expressions.set-param", "value" in res, res)
+            res2 = json.loads(self.tool_ok("set_expression_params", {"expression": slot_name, "values": {p0["path"]: orig}}))
+            self.check("expressions.set-params", res2.get("count") == 1, res2)
+        # entering a normal Face tab must auto-exit expression mode
+        self.tool_ok("enter", {"section": "Face", "category": "Irises", "view": "keep"})
+        exps_after = json.loads(self.tool_ok("expressions"))
+        self.check("expressions.auto-exit", exps_after.get("active") is False, exps_after.get("active"))
+        self.tool_ok("exit_expression")
+
+    def suite_batch_params(self):
+        print("[batch_params] atomic set_params")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        data = json.loads(self.tool_ok("enter", {"section": "Face", "category": "Face Sets", "view": "keep"}))
+        p_path = "Face/Face Sets/Eye Size X"
+        orig = next((p["value"] for p in data["parameters"] if p["path"] == p_path), None)
+        err, text = self.tool_text("set_params", {
+            "section": "Face", "category": "Face Sets",
+            "values": {p_path: "0.95", "Face/Face Sets/NoSuchParam": "0.1"},
+        })
+        self.check("set_params.atomic-reject", err, text[:90])
+        data_after = json.loads(self.tool_ok("enter", {"section": "Face", "category": "Face Sets", "view": "keep"}))
+        after = next((p["value"] for p in data_after["parameters"] if p["path"] == p_path), None)
+        self.check("set_params.zero-partial-write", orig is None or abs(float(after) - float(orig)) < 1e-4, f"{orig} -> {after}")
+        ok_res = json.loads(self.tool_ok("set_params", {
+            "section": "Face", "category": "Face Sets",
+            "values": {p_path: "0.8" if orig is None else str(orig)},
+        }))
+        self.check("set_params.ok", ok_res.get("count") == 1, ok_res)
+
+    def suite_views(self):
+        print("[views] JPEG/max_dim screenshot + capture_views")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        status, doc = self.mcp_rpc("tools/call", {"name": "screenshot", "arguments": {
+            "mode": "inline", "format": "jpeg", "quality": 70, "max_dim": 512,
+        }})
+        imgs = [b for b in (doc["result"].get("content", []) if doc and "result" in doc else []) if b.get("type") == "image"]
+        self.check("screenshot.jpeg-maxdim", status == 200 and len(imgs) == 1 and imgs[0].get("mimeType") == "image/jpeg",
+                   imgs[0].get("mimeType") if imgs else "no image")
+        status, doc = self.mcp_rpc("tools/call", {"name": "capture_views", "arguments": {
+            "views": "cardinal", "format": "jpeg", "quality": 75, "max_dim": 512, "restore_camera": True,
+        }}, timeout=max(self.timeout, 60))
+        imgs = [b for b in (doc["result"].get("content", []) if doc and "result" in doc else []) if b.get("type") == "image"]
+        self.check("capture_views.cardinal", status == 200 and len(imgs) == 4, len(imgs))
+
+    def suite_export(self):
+        print("[export] dialog-free VRM 1.0 / 0.x export")
+        if not self.model:
+            self.info("skipped (pass --model)")
+            return
+        self.ensure_model_select()
+        self.tool_ok("open", {"path": self.model})
+        with tempfile.TemporaryDirectory() as td:
+            out1 = os.path.join(td, "test_v1.vrm")
+            res1 = json.loads(self.tool_ok("export_vrm", {
+                "path": out1, "format": "vrm1", "title": "Wave1Test", "author": "Test",
+            }, timeout=max(self.timeout, 120)))
+            self.check("export.vrm1", res1.get("exported") is True and os.path.exists(out1) and res1.get("bytes", 0) > 0, res1)
+            err, text = self.tool_text("export_vrm", {"path": out1, "format": "vrm1", "overwrite": False})
+            self.check("export.no-overwrite", err and "exists" in text, text[:90])
+            out0 = os.path.join(td, "test_v0.vrm")
+            res0 = json.loads(self.tool_ok("export_vrm", {
+                "path": out0, "format": "vrm0", "title": "Wave1TestV0",
+            }, timeout=max(self.timeout, 120)))
+            self.check("export.vrm0", res0.get("exported") is True and os.path.exists(out0) and res0.get("bytes", 0) > 0, res0)
+            st = json.loads(self.tool_ok("state"))
+            self.check("export.returned-to-editor", st.get("in_edit") is True, st)
+
     SUITES = {
         "protocol": "suite_protocol",
         "tcp": "suite_tcp",
@@ -596,14 +766,21 @@ class Harness:
         "render": "suite_render",
         "stress": "suite_stress",
         "misuse": "suite_misuse",
+        "history": "suite_history",
+        "skeleton": "suite_skeleton",
+        "expressions": "suite_expressions",
+        "batch_params": "suite_batch_params",
+        "views": "suite_views",
+        "export": "suite_export",
     }
+    MODEL_FREE_SUITES = {"protocol", "tcp"}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tcp", default=DEFAULT_TCP)
     ap.add_argument("--mcp", default=DEFAULT_MCP)
-    ap.add_argument("--model", default=None, help=".vroid path for the render suite (required; '' to skip)")
+    ap.add_argument("--model", default=None, help=".vroid path for model-dependent suites (optional for protocol/tcp; '' to skip)")
     ap.add_argument("--suite", action="append", choices=list(Harness.SUITES), help="run only these suites (repeatable)")
     ap.add_argument("--timeout", type=float, default=30.0)
     ap.add_argument("--list", action="store_true", help="list suites and exit")
@@ -615,9 +792,13 @@ def main():
             print(s)
         return 0
 
+    suites = args.suite or list(Harness.SUITES)
     if args.model is None:
-        print("--model is required (a .vroid path; pass '' to skip the render suite)", file=sys.stderr)
-        return 2
+        if all(s in Harness.MODEL_FREE_SUITES for s in suites):
+            args.model = ""
+        else:
+            print("--model is required (a .vroid path; pass '' to skip model-dependent suites)", file=sys.stderr)
+            return 2
 
     h = Harness(args.tcp, args.mcp, args.model, args.timeout, args.verbose)
 
@@ -635,7 +816,6 @@ def main():
         print(f"MCP {args.mcp} not reachable: {e}", file=sys.stderr)
         return 2
 
-    suites = args.suite or list(Harness.SUITES)
     for s in suites:
         try:
             getattr(h, Harness.SUITES[s])()

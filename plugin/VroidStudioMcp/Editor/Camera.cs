@@ -63,6 +63,61 @@ public static class CameraApi
     private static bool _initialOrthographic;
     private static bool _hasInitialProjection;
 
+    public sealed class CameraSnapshot
+    {
+        public bool Valid;
+        public UnityEngine.Vector3 Position;
+        public UnityEngine.Vector3 Center;
+        public bool Orthographic;
+        public float Fov;
+        public float OrthographicSize;
+    }
+
+    internal static void ResetSession()
+    {
+        _cachedBounds = default;
+        _hasCachedBounds = false;
+        _initialOrthographic = false;
+        _hasInitialProjection = false;
+    }
+
+    public static CameraSnapshot CaptureSnapshot()
+    {
+        var snap = new CameraSnapshot();
+        try
+        {
+            var cam = AvatarCamera();
+            if (cam == null || _cameraPosition == null) return snap;
+            snap.Position = cam.transform.position;
+            snap.Center = Get(_cameraPosition, "_rotationCenter") is UnityEngine.Vector3 rc
+                ? rc
+                : (Get(_cameraPosition, "_initialRotationCenter") is UnityEngine.Vector3 ic ? ic : default);
+            snap.Orthographic = cam.orthographic;
+            snap.Fov = cam.fieldOfView;
+            snap.OrthographicSize = cam.orthographicSize;
+            snap.Valid = true;
+        }
+        catch { }
+        return snap;
+    }
+
+    public static void RestoreSnapshot(CameraSnapshot snap)
+    {
+        if (snap == null || !snap.Valid || _cameraPosition == null) return;
+        try
+        {
+            Invoke(_cameraPosition, "SetCustomView", snap.Position, snap.Center);
+            var cam = AvatarCamera();
+            if (cam != null)
+            {
+                if (cam.orthographic != snap.Orthographic) Invoke(_cameraPosition, "SwitchCameraProjection");
+                cam.fieldOfView = snap.Fov;
+                cam.orthographicSize = snap.OrthographicSize;
+            }
+        }
+        catch (Exception e) { PluginLog.LogError($"camera restore failed: {e.Message}"); }
+    }
+
     /// <summary>Record the model's initial projection. Called once per model load (before the first
     /// reset) so `reset` has a target to go back to.</summary>
     public static void CaptureInitialProjection()

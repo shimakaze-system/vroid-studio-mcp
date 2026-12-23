@@ -63,7 +63,7 @@ public static class CommandServer
             try
             {
                 var client = listener.AcceptTcpClient();
-                new Thread(() => ClientLoop(client)) { IsBackground = true }.Start();
+                ThreadPool.QueueUserWorkItem(_ => ClientLoop(client));
             }
             catch (Exception e) { if (_running) PluginLog.LogError($"accept: {e.Message}"); else break; }
         }
@@ -79,7 +79,7 @@ public static class CommandServer
             string line;
             while ((line = reader.ReadLine()) != null)
             {
-                var clean = Clean(line);
+                var clean = CommandServerParser.Clean(line);
                 if (clean.Length == 0) continue;
                 writer.WriteLine(clean[0] == '{' ? JsonRpc(clean)
                                  : clean[0] == '[' ? Batch(clean)
@@ -90,39 +90,15 @@ public static class CommandServer
         finally { try { client.Close(); } catch { } }
     }
 
-    private static string Clean(string line)
-    {
-        var sb = new StringBuilder();
-        // Drop control characters only; keep the full Unicode range so non-ASCII paths and labels
-        // survive the line protocol.
-        foreach (var c in line) if (c != '\t' && !char.IsControl(c)) sb.Append(c);
-        return sb.ToString().Trim();
-    }
-
     // ---------------- text ----------------
     private static string Text(string line)
     {
-        var tokens = Tokenize(line);
+        var tokens = CommandServerParser.Tokenize(line);
         var result = CommandDispatcher.Submit(tokens.Count > 0 ? tokens[0] : "", tokens.Skip(1).ToArray()).GetAwaiter().GetResult();
         var payload = result.Ok
             ? new Dictionary<string, object> { ["ok"] = true, ["result"] = result.Result }
             : new Dictionary<string, object> { ["ok"] = false, ["error"] = result.Error };
         return MiniJson.Serialize(payload, false);
-    }
-
-    private static List<string> Tokenize(string line)
-    {
-        var tokens = new List<string>();
-        var sb = new StringBuilder();
-        bool quoted = false;
-        foreach (var c in line)
-        {
-            if (c == '"') { quoted = !quoted; continue; }
-            if (!quoted && char.IsWhiteSpace(c)) { if (sb.Length > 0) { tokens.Add(sb.ToString()); sb.Clear(); } continue; }
-            sb.Append(c);
-        }
-        if (sb.Length > 0) tokens.Add(sb.ToString());
-        return tokens;
     }
 
     // ---------------- batch ----------------
@@ -134,6 +110,8 @@ public static class CommandServer
         try
         {
             using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return MiniJson.Serialize(new Dictionary<string, object> { ["ok"] = false, ["error"] = "batch: expected a JSON array" }, false);
             var items = doc.RootElement.EnumerateArray().ToList();
             bool rpc = items.Any(it => it.ValueKind == JsonValueKind.Object
                                        && (it.TryGetProperty("jsonrpc", out _) || it.TryGetProperty("id", out _)));
@@ -144,14 +122,21 @@ public static class CommandServer
                 string method; string[] args;
                 if (item.ValueKind == JsonValueKind.String)
                 {
-                    var toks = Tokenize(item.GetString());
+                    var toks = CommandServerParser.Tokenize(item.GetString());
                     method = toks.Count > 0 ? toks[0] : ""; args = toks.Skip(1).ToArray();
+                }
+                else if (item.ValueKind == JsonValueKind.Object)
+                {
+                    CommandServerParser.TryReadId(item, out id);
+                    method = item.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+                    args = CommandServerParser.ReadParams(item);
                 }
                 else
                 {
-                    if (item.TryGetProperty("id", out var idEl)) id = idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64() : idEl.GetString();
-                    method = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
-                    args = ReadParams(item);
+                    results.Add(rpc
+                        ? (object)ErrorObj(null, -32600, "batch: each item must be a string or object")
+                        : new Dictionary<string, object> { ["ok"] = false, ["error"] = "batch: each item must be a string or object" });
+                    continue;
                 }
                 // Tolerate an argv-style list that repeats the method name as the first element
                 // (e.g. {"method":"camera","args":["camera","angles",...]}).
@@ -169,30 +154,6 @@ public static class CommandServer
         catch (Exception e) { return MiniJson.Serialize(new Dictionary<string, object> { ["ok"] = false, ["error"] = $"batch: {e.Message}" }, false); }
     }
 
-    private static string[] ReadParams(JsonElement obj)
-    {
-        var args = new List<string>();
-        JsonElement p;
-        // Accept both keys: TCP historically used "params"; the MCP batch uses "args". Be liberal so
-        // the same {method, args} object works on either channel.
-        if (!obj.TryGetProperty("params", out p) && !obj.TryGetProperty("args", out p)) return args.ToArray();
-        if (p.ValueKind == JsonValueKind.Array)
-            foreach (var item in p.EnumerateArray()) args.Add(ArgValue(item));
-        else if (p.ValueKind == JsonValueKind.Object)
-            foreach (var prop in p.EnumerateObject()) args.Add(ArgValue(prop.Value));
-        return args.ToArray();
-    }
-
-    private static string ArgValue(JsonElement v) => v.ValueKind switch
-    {
-        JsonValueKind.String => v.GetString(),
-        JsonValueKind.Number => v.GetRawText(),
-        JsonValueKind.True => "true",
-        JsonValueKind.False => "false",
-        JsonValueKind.Null => null,
-        _ => v.GetRawText(),
-    };
-
     // ---------------- json-rpc ----------------
     private static string JsonRpc(string line)
     {
@@ -201,17 +162,14 @@ public static class CommandServer
         {
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
-            if (root.TryGetProperty("id", out var idEl)) id = idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64() : idEl.GetString();
-            var method = root.TryGetProperty("method", out var m) ? m.GetString() : null;
-            var args = new List<string>();
-            if (root.TryGetProperty("params", out var p))
-            {
-                if (p.ValueKind == JsonValueKind.Array)
-                    foreach (var item in p.EnumerateArray()) args.Add(item.ValueKind == JsonValueKind.String ? item.GetString() : item.GetRawText());
-                else if (p.ValueKind == JsonValueKind.Object)
-                    foreach (var prop in p.EnumerateObject()) args.Add(prop.Value.ValueKind == JsonValueKind.String ? prop.Value.GetString() : prop.Value.GetRawText());
-            }
-            var result = CommandDispatcher.Submit(method, args.ToArray()).GetAwaiter().GetResult();
+            if (root.ValueKind != JsonValueKind.Object)
+                return ErrorResponse(null, -32600, "invalid request: expected a JSON object");
+            CommandServerParser.TryReadId(root, out id);
+            var method = root.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+            if (method == null)
+                return ErrorResponse(id, -32600, "invalid request: 'method' must be a string");
+            var args = CommandServerParser.ReadParams(root);
+            var result = CommandDispatcher.Submit(method, args).GetAwaiter().GetResult();
             return result.Ok ? Response(id, result.Result) : ErrorResponse(id, -32000, result.Error);
         }
         catch (Exception e) { return ErrorResponse(id, -32700, e.Message); }

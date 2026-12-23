@@ -6,14 +6,40 @@ using System.Threading.Tasks;
 
 namespace VroidStudioMcp;
 
-public sealed class CommandResult { public bool Ok; public object Result; public string Error; }
+public sealed class CommandResult
+{
+    public bool Ok;
+    public object Result;
+    public string Error;
+    public CommandDispatcher.ImagePayload Image;
+    public List<CommandDispatcher.ImagePayload> Images;
+}
 
 /// <summary>Transport-agnostic command core: named method + positional args → result (main thread).
 /// Thin scheduler/registry; the actual work lives in per-domain <c>Commands/Handlers</c> classes.</summary>
 public static class CommandDispatcher
 {
-    public sealed class Context { public string Method; public string[] Args; public object Result; public string Error; }
+    public sealed class ImagePayload
+    {
+        public byte[] Bytes;
+        public string MimeType;
+        public int Width;
+        public int Height;
+        public string Label;
+    }
+
+    public sealed class Context
+    {
+        public string Method;
+        public string[] Args;
+        public object Result;
+        public string Error;
+        public ImagePayload Image;
+        public List<ImagePayload> Images;
+    }
+
     private sealed class Pending { public Context Ctx; public IEnumerator Routine; public TaskCompletionSource<CommandResult> Tcs; }
+    private sealed class InFlightState { public string Method; public DateTime Started; }
 
     private static readonly ConcurrentQueue<Pending> Queue = new();
     // Number of commands waiting behind the in-flight one (read by MCP `status`, out of queue).
@@ -21,16 +47,21 @@ public static class CommandDispatcher
     private static readonly Dictionary<string, Func<Context, IEnumerator>> Handlers = BuildHandlers();
     private static Pending _current;
     private static CoroutineDriver _driver;
-    // In-flight command, for a background watchdog and for MCP `ping` (which is answered without the
-    // main-thread queue, so it can still report why the editor is unresponsive).
-    private static volatile string _currentMethod;
-    private static DateTime _currentStarted;
+    // Immutable snapshot avoids torn reads between method and timestamp on watchdog/status threads.
+    private static volatile InFlightState _inFlight;
 
     public static bool TryGetInFlight(out string method, out double seconds)
     {
-        method = _currentMethod;
-        seconds = method == null ? 0 : (DateTime.UtcNow - _currentStarted).TotalSeconds;
-        return method != null;
+        var state = _inFlight;
+        if (state == null)
+        {
+            method = null;
+            seconds = 0;
+            return false;
+        }
+        method = state.Method;
+        seconds = (DateTime.UtcNow - state.Started).TotalSeconds;
+        return true;
     }
 
     /// <summary>Background thread: logs when a command has been in flight too long, so a wedged
@@ -55,15 +86,17 @@ public static class CommandDispatcher
     private static readonly HashSet<string> EditRequired = new()
     {
         "save", "categories", "enter", "presets", "presets_full", "select_preset",
-        "set_param", "label_set", "preset_preview_list", "preset_preview_range",
-        "camera", "screenshot",
+        "set_param", "set_params", "label_set", "preset_preview_list", "preset_preview_range",
+        "camera", "screenshot", "capture_views",
         "haircustom", "create_custom_preset",
         "import_custom_preset", "export_custom_preset",
+        "export_vrm", "undo", "redo", "bones",
+        "expressions", "enter_expression", "set_expression_param", "set_expression_params", "exit_expression",
     };
 
     public static Task<CommandResult> Submit(string method, string[] args)
     {
-        var tcs = new TaskCompletionSource<CommandResult>();
+        var tcs = new TaskCompletionSource<CommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Queue.Enqueue(new Pending { Ctx = new Context { Method = (method ?? "").ToLowerInvariant(), Args = args ?? Array.Empty<string>() }, Tcs = tcs });
         return tcs.Task;
     }
@@ -73,8 +106,7 @@ public static class CommandDispatcher
         if (_current == null)
         {
             if (!Queue.TryDequeue(out _current)) return;
-            _currentMethod = _current.Ctx.Method;
-            _currentStarted = DateTime.UtcNow;
+            _inFlight = new InFlightState { Method = _current.Ctx.Method, Started = DateTime.UtcNow };
             if (_current.Ctx.Method.Length == 0) _current.Ctx.Error = "empty method";
             else if (EditRequired.Contains(_current.Ctx.Method) && !VroidState._inEdit)
                 _current.Ctx.Error = $"{_current.Ctx.Method}: no model open; call open or create first";
@@ -90,9 +122,16 @@ public static class CommandDispatcher
         if (!_driver.Running)
         {
             if (_current.Ctx.Error == null && _driver.LastError != null) _current.Ctx.Error = _driver.LastError.Message;
-            _current.Tcs.SetResult(new CommandResult { Ok = _current.Ctx.Error == null, Result = _current.Ctx.Result, Error = _current.Ctx.Error });
+            _current.Tcs.SetResult(new CommandResult
+            {
+                Ok = _current.Ctx.Error == null,
+                Result = _current.Ctx.Result,
+                Error = _current.Ctx.Error,
+                Image = _current.Ctx.Image,
+                Images = _current.Ctx.Images,
+            });
             _current = null;
-            _currentMethod = null;
+            _inFlight = null;
         }
     }
 
@@ -113,7 +152,17 @@ public static class CommandDispatcher
         ["test"] = SessionHandlers.Test,
         ["camera"] = CameraHandlers.Camera,
         ["screenshot"] = ScreenshotHandlers.Screenshot,
+        ["capture_views"] = ScreenshotHandlers.CaptureViews,
         ["save"] = SessionHandlers.Save,
+        ["export_vrm"] = ExportHandlers.ExportVrm,
+        ["undo"] = HistoryHandlers.Undo,
+        ["redo"] = HistoryHandlers.Redo,
+        ["bones"] = SkeletonHandlers.Bones,
+        ["expressions"] = ExpressionHandlers.List,
+        ["enter_expression"] = ExpressionHandlers.Enter,
+        ["set_expression_param"] = ExpressionHandlers.SetParam,
+        ["set_expression_params"] = ExpressionHandlers.SetParams,
+        ["exit_expression"] = ExpressionHandlers.Exit,
         ["exit"] = SessionHandlers.Exit,
         ["main_menu"] = SessionHandlers.MainMenu,
         ["categories"] = CategoryHandlers.List,
@@ -124,6 +173,7 @@ public static class CommandDispatcher
         ["preset_preview_range"] = PresetHandlers.PreviewRange,
         ["select_preset"] = PresetHandlers.Select,
         ["set_param"] = ParamHandlers.Set,
+        ["set_params"] = ParamHandlers.SetMany,
         ["labels"] = LabelHandlers.Labels,
         ["label_set"] = LabelHandlers.LabelSet,
         ["settingsprobe"] = SettingsHandlers.Probe,

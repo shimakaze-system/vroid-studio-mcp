@@ -455,17 +455,44 @@ operations transparent, `CommandDispatcher` accepts both host-POSIX (`/home/...`
   host paths (Wine → POSIX, otherwise Windows). A remote client is formally possible (the address is configurable),
   but the paths diverge and file commands are meaningless — this is not supported.
 
-## 15. VRM export (not implemented)
+## 15. VRM export
 
-The only item of the original MVP that remained unwrapped externally. The engine entry points were found
-statically (addresses — of this build):
+Implemented in `Editor/VrmExport.cs` and `Commands/Handlers/ExportHandlers.cs` (option parsing in pure C#
+`Editor/VrmExportOptions.cs`). Verified against VRoid Studio 2.14.0 interop assemblies:
 
-- Transition to the export screen: `VRoid.Studio.EditRootScreen.ViewModel.EnterToVRMExport()` (opens
-  `VRMExportScreen`).
-- Screen: `VRoid.Studio.VRMExportScreen.ViewModel`.
-- Export engine: `VRoidStudio.Exporter.VRoidExporter`, `VRoidStudioExporterUtil`,
-  `VRoidStudio.Exporter.ExportAvatarContainer`.
-- Settings: `VRoidStudio.PhotoBooth.ExportSettings` (atlas, texture compression, reduction…).
+- Transition: `VRoid.Studio.EditRootScreen.ViewModel.EnterToVRMExport()`.
+- Screen lifecycle: `VRoid.Studio.VRMExportScreen.ViewModel` (`OnScreenActivate` / `OnScreenDeactivate`,
+  inherits `PopScreen()` from `VRoid.Studio.ScreenWithCurrentFileViewModelBase`).
+- Export controller: `EditRootScreen.ViewModel.obsoleteLegacyPhotoBoothViewModel`
+  (`VRoidStudio.GUI.AvatarEditor.PhotoBooth.PhotoBoothViewModel`) — readiness via
+  `UmaGameObject`/`_umaGameObject` and `_isBlockingUpdateExportPreview`; triggers export via
+  `OnVRM1SettingChanged(VRM10ObjectMeta, String, TaskCompletionSource<Boolean>)` and
+  `OnVRMSettingChanged(glTF_VRM_Meta, String, TaskCompletionSource<Boolean>)`.
+- Meta classes: `VRM10.dll` → `UniVRM10.VRM10ObjectMeta` (note boolean `Redistribution`, not
+  `AllowRedistribution`), `VRM.dll` → `VRM.glTF_VRM_Meta`.
+- Settings: `VRoidStudio.PhotoBooth.ExportSettings` (`MeshReduction`, `hairBoneReduction`,
+  `IsEnableHairCombination`, `TextureCompressionMode`, `AtlasResolution`, `SetMaterialReductionMode`).
 
-It is not yet exposed externally (command/MCP tool); implementing it will require opening the export screen,
-filling in `ExportSettings`, and waiting for the export to complete by signal — like other async operations.
+## 16. History (undo/redo)
+
+- `VRoid.Studio.EditRootScreen.ViewModel`: `Undo()`, `Redo()`, `GetCanUndo()`, `GetCanRedo()`.
+- Live event: `VRoid.Studio.Engine.Model.OnHistoryStatusUpdated(VRoidCore.Editing.Context sender)`.
+- Context flags: `VRoidCore.Editing.Context.CanUndo`, `CanRedo`, `ActiveModel`.
+
+## 17. Skeleton & height
+
+- Primary source: `VRoid.Studio.Component.VRoidCoreModelUpdater` (captured via `OnIsUpdating`),
+  providing `ModelOrigin` (`Transform`) and `CalculateBodyHeight()` (`Nullable<float>`).
+- Fallback: active humanoid `UnityEngine.Animator` via `FindObjectsOfType<Animator>()`
+  (`isHuman && avatar != null && gameObject.activeInHierarchy`).
+- Height bounds come from active `SkinnedMeshRenderer.bounds` under the avatar root.
+
+## 18. Custom hair material detection
+
+- `VRoid.Studio.HairEditor.ViewModel.GetTransferableIds()` returns worn non-base hair transferable IDs.
+- `VRoidCore.Editing.Query.GetAllMaterialsQuery(string transferableId).Execute(Model)` returns
+  `SharedHairMaterialPath[]`.
+- `VRoidCore.Editing.Query.GetIsMaterialDeletableQuery(SharedHairMaterialPath).Execute(Model)` returns
+  `true` for user-duplicated/custom materials (template default materials are non-deletable).
+- Checked on `set_param`/`set_params` when modifying `Hair|Main` or `Hair|Emission` to emit a warning
+  without blocking the write.

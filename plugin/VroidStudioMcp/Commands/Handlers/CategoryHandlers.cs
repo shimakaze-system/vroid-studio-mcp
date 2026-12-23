@@ -12,6 +12,11 @@ public static class CategoryHandlers
         var section = CommandUtil.ResolveSectionArg(ctx, 0, "usage: categories <section>");
         if (section == null) yield break;
         yield return CommandUtil.EnterSection(section);
+        if (section == "FaceEditor" && Expressions.IsActive())
+        {
+            Expressions.ExitMode();
+            yield return CommandUtil.Settle(0.4f);
+        }
         Colors.RefreshRegistry();
         var selector = Categories.FindSelectorByShort(section + ".PresetsSelectorViewModel");
         var list = new List<object>();
@@ -61,6 +66,11 @@ public static class CategoryHandlers
         if (!viewSpecial && !CameraApi.TryParseView(viewRaw, out viewRegion, out viewYaw))
         { ctx.Error = $"enter: unknown view '{viewRaw}' (auto|keep|reset|<region>[:<angle>])"; yield break; }
         yield return CommandUtil.EnterSection(section);
+        if (section == "FaceEditor" && Expressions.IsActive())
+        {
+            Expressions.ExitMode();
+            yield return CommandUtil.Settle(0.4f);
+        }
         var category = CommandUtil.EnterCategory(section, tab);
         if (category == null) { ctx.Error = $"no tab '{tab}'{CommandUtil.TabHint(section)}"; yield break; }
         yield return CommandUtil.Settle(0.6f);
@@ -93,7 +103,7 @@ public static class CategoryHandlers
             case "FaceEditor": return ("face", 0f, "face");
             case "HairEditor":
                 if (tab == "Back") return ("head", 180f, "head:back");
-                if (tab == "Side") return ("head", 90f, "head:side");
+                if (tab == "Side") return ("head", 90f, "head:right");
                 return ("head", 0f, "head");
             case "BodyEditor": return ("body", 0f, "body");
             case "ClothingEditor":

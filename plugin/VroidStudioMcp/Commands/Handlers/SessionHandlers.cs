@@ -16,13 +16,49 @@ public static class SessionHandlers
         // _inEdit is hook-driven (edit root activate/open vs BackToModelSelect); IsEditModelActive
         // stays true after returning to the model select, so it cannot be used directly here.
         bool inEdit = _inEdit;
+        bool ready = _modelReady && inEdit;
+        string sectionEnum = inEdit && _editRootVm != null ? Get(_editRootVm, "EditMode")?.ToString() : null;
+        string sectionLabel = sectionEnum != null ? Sections.SectionLabel(sectionEnum) : null;
+
+        string category = null;
+        if (inEdit && sectionEnum != null)
+        {
+            if (sectionEnum == "FaceEditor" && Expressions.IsActive())
+                category = "Expression Editor";
+            else
+            {
+                try
+                {
+                    var selector = Categories.FindSelectorByShort(sectionEnum + ".PresetsSelectorViewModel");
+                    var selected = Get(selector, "SelectedCategory");
+                    category = Get(selected, "Name") as string;
+                }
+                catch { }
+            }
+        }
+
+        string rawPath = inEdit ? FileOps.CurrentModelPath() : null;
+        string hostPath = !string.IsNullOrEmpty(rawPath) ? WinePaths.ToHost(rawPath) : null;
+        object heightCm = null;
+        if (ready && Skeleton.TryReadHeightCm(out var h)) heightCm = h;
+
+        bool canUndo = inEdit && History.CanUndo();
+        bool canRedo = inEdit && History.CanRedo();
+
         ctx.Result = new Dictionary<string, object>
         {
-            ["ready"] = _modelReady && inEdit,
+            ["ready"] = ready,
             ["updating"] = _modelUpdating,
             ["selectors"] = inEdit ? Selectors.Count : 0,
             ["in_edit"] = inEdit,
-            ["section"] = inEdit && _editRootVm != null ? Sections.SectionLabel(Get(_editRootVm, "EditMode")?.ToString()) : null,
+            ["section"] = sectionLabel,
+            ["category"] = category,
+            ["dirty"] = inEdit && FileOps.IsUnsaved(),
+            ["path"] = hostPath,
+            ["can_undo"] = canUndo,
+            ["can_redo"] = canRedo,
+            ["height_cm"] = heightCm,
+            ["recent_dialogs"] = DialogTrace.Recent(),
         };
         yield break;
     }
@@ -169,17 +205,27 @@ public static class SessionHandlers
 
     public static IEnumerator Exit(CommandDispatcher.Context ctx)
     {
-        var mode = (CommandUtil.Arg(ctx, 0) ?? "discard").ToLowerInvariant();
+        var modeRaw = CommandUtil.Arg(ctx, 0) ?? "discard";
+        if (!ArgParse.Choice(modeRaw, "mode", out var idx, out var err, "save", "discard"))
+        { ctx.Error = $"exit: {err}"; yield break; }
+        var mode = idx == 0 ? "save" : "discard";
         if (mode == "save")
         {
-            // Wait for the dirty flag to clear where a real in-place save can happen, instead of a
-            // fixed sleep; a model with no file would pop a native Save-As dialog, so don't wait on it.
             var savePath = FileOps.CurrentModelPath();
+            if (string.IsNullOrEmpty(savePath))
+            {
+                ctx.Error = "exit save: model has no file yet; pass a path to save() first or call exit(mode='discard')";
+                yield break;
+            }
             bool wasDirty = FileOps.IsUnsaved();
             if (_editRootVm != null) Invoke(_editRootVm, "Save");
-            if (!string.IsNullOrEmpty(savePath)) yield return CommandUtil.WaitUntil(() => !FileOps.IsUnsaved(), 20f);
-            else yield return CommandUtil.Pause(0.5f);
-            PluginLog.LogDebug($"exit save: path='{savePath}' wasDirty={wasDirty} dirtyAfter={FileOps.IsUnsaved()}");
+            yield return CommandUtil.WaitUntil(() => !FileOps.IsUnsaved(), 20f);
+            if (FileOps.IsUnsaved())
+            {
+                ctx.Error = "exit save: save failed (model still marked unsaved); not quitting";
+                yield break;
+            }
+            PluginLog.LogDebug($"exit save: path='{savePath}' wasDirty={wasDirty} dirtyAfter=false");
         }
         ctx.Result = mode;
         FileOps.QuitClean();

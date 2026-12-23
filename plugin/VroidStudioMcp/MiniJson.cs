@@ -22,9 +22,14 @@ internal static class MiniJson
             case null: sb.Append("null"); return;
             case string s: WriteString(sb, s); return;
             case bool b: sb.Append(b ? "true" : "false"); return;
-            case float f: sb.Append(f.ToString("R", CultureInfo.InvariantCulture)); return;
-            case double d: sb.Append(d.ToString("R", CultureInfo.InvariantCulture)); return;
+            case float f:
+                sb.Append(float.IsNaN(f) || float.IsInfinity(f) ? "null" : f.ToString("R", CultureInfo.InvariantCulture));
+                return;
+            case double d:
+                sb.Append(double.IsNaN(d) || double.IsInfinity(d) ? "null" : d.ToString("R", CultureInfo.InvariantCulture));
+                return;
             case decimal m: sb.Append(m.ToString(CultureInfo.InvariantCulture)); return;
+            case char ch: WriteString(sb, ch.ToString()); return;
             case IDictionary dict: WriteObject(sb, dict, pretty, indent); return;
             case IEnumerable en: WriteArray(sb, en, pretty, indent); return;
         }

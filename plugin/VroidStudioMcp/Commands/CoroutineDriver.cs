@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 
@@ -9,13 +10,14 @@ public sealed class CoroutineDriver
     private readonly List<IEnumerator> _stack = new();
 
     public bool Running => _stack.Count > 0;
-    public System.Exception LastError { get; private set; }
+    public Exception LastError { get; private set; }
+    public static Action<string> ErrorLogger { get; set; }
 
     public void Start(IEnumerator routine)
     {
-        _stack.Clear();
+        DisposeStack();
         LastError = null;
-        _stack.Add(routine);
+        if (routine != null) _stack.Add(routine);
     }
 
     public void Tick()
@@ -24,7 +26,13 @@ public sealed class CoroutineDriver
         var top = _stack[^1];
         bool moved;
         try { moved = top.MoveNext(); }
-        catch (System.Exception e) { LastError = e; PluginLog.LogError($"coroutine error: {e.Message}"); _stack.Clear(); return; }
+        catch (Exception e)
+        {
+            LastError = e;
+            ErrorLogger?.Invoke($"coroutine error: {e.Message}");
+            DisposeStack();
+            return;
+        }
 
         if (moved)
         {
@@ -33,6 +41,22 @@ public sealed class CoroutineDriver
         else
         {
             _stack.RemoveAt(_stack.Count - 1);
+            SafeDispose(top);
+        }
+    }
+
+    private void DisposeStack()
+    {
+        for (int i = _stack.Count - 1; i >= 0; i--)
+            SafeDispose(_stack[i]);
+        _stack.Clear();
+    }
+
+    private static void SafeDispose(IEnumerator enumerator)
+    {
+        if (enumerator is IDisposable d)
+        {
+            try { d.Dispose(); } catch { }
         }
     }
 }

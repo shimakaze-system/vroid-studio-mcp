@@ -123,9 +123,21 @@ public static class SettingsUi
 
     private static InputField _nativeInputTemplate;
 
-    public static void OnDialogInit(object __instance) { if (__instance != null) { Dialog = __instance; PluginLog.LogDebug("settings ui: dialog captured"); } }
-    public static void OnAccount(object __instance) { if (__instance != null) AccountVm = __instance; }
-    public static void OnAccountIconView(object __instance) { if (__instance != null) AccountIconView = __instance; }
+    public static void OnDialogInit(object __instance)
+    {
+        try { if (__instance != null) { Dialog = __instance; PluginLog.LogDebug("settings ui: dialog captured"); } }
+        catch { }
+    }
+    public static void OnAccount(object __instance)
+    {
+        try { if (__instance != null) AccountVm = __instance; }
+        catch { }
+    }
+    public static void OnAccountIconView(object __instance)
+    {
+        try { if (__instance != null) AccountIconView = __instance; }
+        catch { }
+    }
 
     public static object ResolveAccount()
     {
