@@ -80,6 +80,20 @@ public class McpProtocolTests
     }
 
     [Fact]
+    public void IsMcpEndpointPath_MatchesOnlyMcpRoute()
+    {
+        Assert.True(McpProtocol.IsMcpEndpointPath("/mcp"));
+        Assert.True(McpProtocol.IsMcpEndpointPath("/mcp/"));
+        Assert.False(McpProtocol.IsMcpEndpointPath(null));
+        Assert.False(McpProtocol.IsMcpEndpointPath(""));
+        Assert.False(McpProtocol.IsMcpEndpointPath("/"));
+        Assert.False(McpProtocol.IsMcpEndpointPath("/.well-known/oauth-protected-resource"));
+        Assert.False(McpProtocol.IsMcpEndpointPath("/.well-known/oauth-authorization-server"));
+        Assert.False(McpProtocol.IsMcpEndpointPath("/mcp/extra"));
+        Assert.False(McpProtocol.IsMcpEndpointPath("/MCP"));
+    }
+
+    [Fact]
     public void Initialize_Notifications_AndInvalidRequests()
     {
         var proto = CreateProtocol();

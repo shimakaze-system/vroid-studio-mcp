@@ -43,14 +43,16 @@ public static class McpHost
         {
             var prefixHost = (host == "0.0.0.0" || host == "*" || host == "+") ? "+" : host;
             _loopbackOnly = IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip);
-            var prefix = $"http://{prefixHost}:{port}/mcp/";
+            // Bind root prefix so Wine's http.sys delivers non-/mcp probes (e.g. /.well-known/*)
+            // into Handle() for an immediate 404 instead of hanging with 0 bytes received.
+            var prefix = $"http://{prefixHost}:{port}/";
             _listener = new HttpListener();
             _listener.Prefixes.Add(prefix);
             _listener.IgnoreWriteExceptions = true;
             _listener.Start();
             _running = true;
             new Thread(() => AcceptLoop(_listener)) { IsBackground = true, Name = "vroid-studio-mcp-http" }.Start();
-            PluginLog.LogInfo($"mcp: {prefix}");
+            PluginLog.LogInfo($"mcp: http://{prefixHost}:{port}/mcp");
         }
         catch (Exception e) { PluginLog.LogError($"mcp start failed: {e.Message}"); }
     }
@@ -143,9 +145,15 @@ public static class McpHost
             }
             response.Headers["Access-Control-Expose-Headers"] = "Mcp-Session-Id";
 
+            if (!McpProtocol.IsMcpEndpointPath(request.Url?.AbsolutePath))
+            {
+                WriteEmpty(response, 404);
+                return;
+            }
+
             if (request.HttpMethod == "OPTIONS")
             {
-                response.Headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS";
+                response.Headers["Access-Control-Allow-Methods"] = "POST, DELETE, OPTIONS";
                 response.Headers["Access-Control-Allow-Headers"] = "Content-Type, Mcp-Session-Id, MCP-Protocol-Version";
                 WriteEmpty(response, 204);
                 return;
@@ -165,6 +173,7 @@ public static class McpHost
 
             if (request.HttpMethod != "POST")
             {
+                response.Headers["Allow"] = "POST, DELETE, OPTIONS";
                 WriteEmpty(response, 405);
                 return;
             }

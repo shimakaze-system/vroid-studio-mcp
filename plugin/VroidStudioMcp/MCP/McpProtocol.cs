@@ -86,6 +86,11 @@ public sealed class McpProtocol
                || host == "[::1]";
     }
 
+    /// <summary>Return true only for the Streamable HTTP MCP endpoint path (/mcp or /mcp/).</summary>
+    public static bool IsMcpEndpointPath(string path) =>
+        string.Equals(path, "/mcp", StringComparison.Ordinal)
+        || string.Equals(path, "/mcp/", StringComparison.Ordinal);
+
     public string Process(string body, out string newSessionId)
     {
         newSessionId = null;
